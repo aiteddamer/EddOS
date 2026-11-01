@@ -2280,6 +2280,7 @@ input, textarea, .kpi-value, td { -webkit-user-select: text; user-select: text; 
         activeProfileName  = _mirror.userName  || user.displayName || user.email || 'User';
         activeProfileEmoji = _mirror.userEmoji || '\u{1F464}';
         if (typeof loadDB === 'function') loadDB();
+        try { if (typeof runAllAutoSync === 'function') runAllAutoSync({noRender:true}); } catch(e) {}
         if (typeof loadThemeFromDB === 'function') loadThemeFromDB();
         if (typeof loadCurrencyFromDB === 'function') loadCurrencyFromDB();
         if (typeof renderPage === 'function') renderPage(currentPage);
@@ -17933,6 +17934,46 @@ function syncSubToLedger(s) {
   }
 }
 
+// ─── UNIFIED AUTO-SYNC (income + subscriptions + recurring) ──────────────────
+// Single entry point used after boot, AFTER cloud data is applied, after manual
+// cloud sync, on day change and when the tab regains focus. Idempotent.
+let _autoSyncBusy = false;
+function runAllAutoSync(opts) {
+  opts = opts || {};
+  if (_autoSyncBusy) return 0;
+  _autoSyncBusy = true;
+  try {
+    const now = new Date();
+    // Upcoming income sources whose effective month has arrived
+    (DB.incomeSources || []).forEach(src => {
+      if (src && src.status === 'Upcoming' && src.effectiveFrom) {
+        const f = new Date(src.effectiveFrom);
+        if (new Date(f.getFullYear(), f.getMonth(), 1) <= new Date(now.getFullYear(), now.getMonth(), 1)) src.status = 'Active';
+      }
+    });
+    try { syncAllIncomeSourcesToAllYears(); } catch(e) { console.error('income sync failed', e); }
+    try { if (typeof autoCloseExpiredSubscriptions === 'function') autoCloseExpiredSubscriptions(); } catch(e) {}
+    try { (DB.subscriptions || []).forEach(sub => { try { syncSubToLedger(sub); } catch(e) { console.error('sub sync failed', e); } }); } catch(e) {}
+    // Recurring templates: generate every missing month up to the current one (no toasts / re-renders)
+    try {
+      (DB.recurringTemplates || []).filter(t => t.status === 'active' && t.fromMonth).forEach(t => {
+        try {
+          const cur = MO_NAMES[now.getMonth()] + ' ' + now.getFullYear();
+          const toD = x => { const [mn, yr] = (x||'').split(' '); return mn ? new Date(+yr, MO_NAMES.indexOf(mn)) : new Date(0); };
+          const end = (t.toMonth && toD(t.toMonth) <= toD(cur)) ? t.toMonth : cur;
+          _recMonthRange(t.fromMonth, end).forEach(m => { try { _recGenerateTx(t, m); } catch(e) {} });
+        } catch(e) { console.error('recurring sync failed', e); }
+      });
+    } catch(e) {}
+    if (_mirror.config) _mirror.config.incomeSources = DB.incomeSources;
+    try { _mirror._lastSync = Date.now(); localStorage.setItem(LS_KEY, JSON.stringify(_mirror)); } catch(e) {}
+    if (activeYear === 'all') { DB = buildAllYearsDB(); } else { loadDB(); }
+    try { saveDB(); } catch(e) {}   // also pushes to cloud when signed in
+    if (!opts.noRender) { try { updateYearButtons(); renderPage(currentPage); } catch(e) {} }
+    return 1;
+  } finally { _autoSyncBusy = false; }
+}
+
 // ─── DAILY AUTO-CHECK ────────────────────────────────────────────────────────
 // If the app stays open past midnight (or the tab is revisited on a new day),
 // re-run the subscription sync so a subscription that starts/renews today is
@@ -17942,14 +17983,8 @@ function subDailyCheck() {
   const d = new Date().toDateString();
   if (d === _subSyncDay) return;
   _subSyncDay = d;
-  try {
-    if (typeof autoCloseExpiredSubscriptions === 'function') autoCloseExpiredSubscriptions();
-    (DB.subscriptions || []).forEach(s => { try { syncSubToLedger(s); } catch(e) {} });
-    saveDB();
-    if (currentPage === 'budget' && typeof renderBudget === 'function') renderBudget();
-    else if (currentPage === 'dashboard' && typeof renderDashboard === 'function') renderDashboard();
-    else if (currentPage === 'subs' && typeof renderSubs === 'function') renderSubs();
-  } catch(e) { console.error('subDailyCheck failed', e); }
+  try { runAllAutoSync(); }
+  catch(e) { console.error('subDailyCheck failed', e); }
 }
 setInterval(subDailyCheck, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) subDailyCheck(); });
@@ -19667,6 +19702,7 @@ window._onFirebaseUser = async function(user) {
   // Enter the app
   window._fbHideAuthScreen();
   loadDB();
+  try { runAllAutoSync({noRender:true}); } catch(e) { console.error('post-login auto-sync failed', e); }
   loadThemeFromDB();
   loadCurrencyFromDB();
   document.getElementById('main').style.visibility = 'visible';
