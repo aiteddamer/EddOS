@@ -10749,7 +10749,7 @@ window._fbHandleEmailSubmit = function() {
       <div class="form-grid">
         <div class="form-group full"><label class="form-label">Bonus Name</label><input class="form-input" id="btype_name" placeholder="e.g. Prime Semestrielle, NDF, Commission..."></div>
         <div class="form-group full"><label class="form-label">Company / Source</label>
-          <select class="form-input" id="btype_source"><option value="">— Manual / Other (no company) —</option><option value="1777122605434">Axians · IT Tech</option><option value="1777122708848">DATAPROTECT · Network Analyst</option></select>
+          <select class="form-input" id="btype_source" onchange="onBtypeBasisChange()"><option value="">— Manual / Other (no company) —</option><option value="1777122605434">Axians · IT Tech</option><option value="1777122708848">DATAPROTECT · Network Analyst</option></select>
         </div>
         <div class="form-group"><label class="form-label">Type</label>
           <select class="form-input" id="btype_calc">
@@ -10760,7 +10760,15 @@ window._fbHandleEmailSubmit = function() {
             <option value="variable">Variable / Commission</option>
           </select>
         </div>
-        <div class="form-group"><label class="form-label">Default Amount (MAD)</label><input class="form-input" type="number" id="btype_amount" placeholder="e.g. 200 (per day) or 5000 (fixed)"></div>
+        <div class="form-group"><label class="form-label">Amount Basis</label>
+          <select class="form-input" id="btype_basis" onchange="onBtypeBasisChange(true)">
+            <option value="fixed">Fixed amount (MAD)</option>
+            <option value="salary">% of current salary</option>
+          </select>
+        </div>
+        <div class="form-group"><label class="form-label" id="btype_amount_label">Default Amount (MAD)</label><input class="form-input" type="number" id="btype_amount" placeholder="e.g. 200 (per day) or 5000 (fixed)" oninput="onBtypeBasisChange()">
+          <div id="btype_salary_hint" style="display:none;font-size:11px;color:var(--text3);margin-top:4px"></div>
+        </div>
         <div class="form-group"><label class="form-label">Typical Month(s)</label><input class="form-input" id="btype_months" placeholder="e.g. January, July or 'all'"></div>
         <div class="form-group full"><label class="form-label">Notes</label><input class="form-input" id="btype_notes" placeholder="Optional description"></div>
       </div>
@@ -12157,6 +12165,7 @@ function loadDB() {
   if (!DB.balanceConfig) DB.balanceConfig = { enabled: false, anchorDate: null };
   if (!DB.moneyTransfers) DB.moneyTransfers = [];
   if (DB.incomeSources) DB.incomeSources.forEach(s => { if (!s.company) s.company = ''; if (!s.position) s.position = ''; });
+  try { syncSalaryBonusTypes(); } catch(e) {}
 
   // ── Auto-activate Upcoming income sources whose effectiveFrom month has arrived ──
   // This runs every load so a raise set up in advance flips to Active on the right month
@@ -13917,6 +13926,7 @@ function renderMonthly(){
 
 // ─── BONUS (POLYVALENT) ──────────────────────────────────────────────────────
 function renderBonus(){
+  try { syncSalaryBonusTypes(); } catch(e) {}
   // When in "all years" view, collect types + entries from every year bucket
   // When on a specific year, only show that year's types + entries
   let types, entries;
@@ -14140,14 +14150,68 @@ function populateBtypeSourceDropdown(selectedId){
       }).join('');
 }
 
+// ── Current salary helpers (for "% of current salary" bonus types) ─────────────
+function getCurrentSalaryForSource(sourceId){
+  const sources = DB.incomeSources || [];
+  const base = sources.find(s => s.id === +sourceId);
+  if(!base) return 0;
+  const isBase = s => /base salary/i.test(s.cat || '') && +s.monthly > 0;
+  const sameCo = base.company ? sources.filter(s => isBase(s) && s.company === base.company) : [];
+  if(!sameCo.length) return +base.monthly || 0;
+  const samePos = sameCo.filter(s => (base.careerPositionId && s.careerPositionId === base.careerPositionId) || (!base.careerPositionId && s.position === base.position));
+  const pick = list => {
+    const act = list.filter(s => s.status === 'Active');
+    const pool = act.length ? act : [];
+    if(!pool.length) return null;
+    return pool.sort((x,y) => String(y.effectiveFrom||'').localeCompare(String(x.effectiveFrom||'')))[0];
+  };
+  const cur = pick(samePos) || pick(sameCo)
+    || [...sameCo].sort((x,y) => String(y.effectiveFrom||'').localeCompare(String(x.effectiveFrom||'')))[0];
+  return cur ? (+cur.monthly || 0) : 0;
+}
+// Keep salary-based bonus types in step with the current salary (e.g. after a raise)
+function syncSalaryBonusTypes(){
+  const upd = t => {
+    if(!t || t.amountMode !== 'salary') return;
+    const sal = getCurrentSalaryForSource(t.sourceId);
+    if(sal > 0) t.amount = Math.round(sal * (+t.salaryPct || 0)) / 100;
+  };
+  (DB.bonusTypes || []).forEach(upd);
+  if(_mirror && _mirror.years) Object.values(_mirror.years).forEach(yd => (yd.bonusTypes || []).forEach(upd));
+}
+function onBtypeBasisChange(basisJustChanged){
+  const basisEl = document.getElementById('btype_basis');
+  if(!basisEl) return;
+  const isSal = basisEl.value === 'salary';
+  const amtEl = document.getElementById('btype_amount');
+  const lbl = document.getElementById('btype_amount_label');
+  const hint = document.getElementById('btype_salary_hint');
+  if(lbl) lbl.textContent = isSal ? 'Percent of Current Salary (%)' : 'Default Amount (MAD)';
+  if(amtEl) amtEl.placeholder = isSal ? 'e.g. 100 = one full monthly salary' : 'e.g. 200 (per day) or 5000 (fixed)';
+  if(basisJustChanged === true && isSal && amtEl && !+amtEl.value) amtEl.value = 100;
+  if(hint){
+    if(!isSal){ hint.style.display = 'none'; return; }
+    hint.style.display = 'block';
+    const srcId = +document.getElementById('btype_source').value || 0;
+    if(!srcId){ hint.textContent = '⚠ Select a Company / Source to use its current salary.'; return; }
+    const sal = getCurrentSalaryForSource(srcId);
+    const pct = +amtEl.value || 0;
+    hint.textContent = sal > 0
+      ? 'Current salary: ' + sal.toLocaleString() + ' MAD → bonus = ' + (Math.round(sal*pct)/100).toLocaleString() + ' MAD'
+      : '⚠ No salary found for this company.';
+  }
+}
+
 function openBonusTypeModal(){
   document.getElementById('btype_id').value='';
   document.getElementById('bonusTypeModalTitle').textContent='Add Bonus Type';
   ['btype_name','btype_amount','btype_months','btype_notes'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   document.getElementById('btype_calc').value='fixed';
+  document.getElementById('btype_basis').value='fixed';
   // Pre-select the currently active income source if there's only one active
   const activeSrc = (DB.incomeSources||[]).filter(s=>s.status==='Active');
   populateBtypeSourceDropdown(activeSrc.length===1 ? activeSrc[0].id : '');
+  onBtypeBasisChange();
   openModal('bonusTypeModal');
 }
 function editBonusType(id){
@@ -14159,25 +14223,49 @@ function editBonusType(id){
   document.getElementById('bonusTypeModalTitle').textContent='Edit Bonus Type';
   document.getElementById('btype_name').value=t.name||'';
   document.getElementById('btype_calc').value=t.calc||'fixed';
-  document.getElementById('btype_amount').value=t.amount||0;
+  const isSal = t.amountMode === 'salary';
+  document.getElementById('btype_basis').value = isSal ? 'salary' : 'fixed';
+  document.getElementById('btype_amount').value = isSal ? (t.salaryPct||0) : (t.amount||0);
   document.getElementById('btype_months').value=t.months||'';
   document.getElementById('btype_notes').value=t.notes||'';
   populateBtypeSourceDropdown(t.sourceId||'');
+  onBtypeBasisChange();
   openModal('bonusTypeModal');
 }
 function saveBonusType(){
   const id=+document.getElementById('btype_id').value||null;
+  const basis = document.getElementById('btype_basis').value;
+  const rawAmt = +document.getElementById('btype_amount').value || 0;
   const item={
     id:id||Date.now(),
     name:document.getElementById('btype_name').value,
     calc:document.getElementById('btype_calc').value,
-    amount:+document.getElementById('btype_amount').value||0,
+    amount:rawAmt,
     months:document.getElementById('btype_months').value,
     notes:document.getElementById('btype_notes').value,
     sourceId:+document.getElementById('btype_source')?.value||null,
+    amountMode: basis === 'salary' ? 'salary' : 'fixed',
   };
   if(!item.name){ toast('Please enter a bonus type name'); return; }
+  if(item.amountMode === 'salary'){
+    if(!item.sourceId){ toast('Select a Company / Source to use its current salary'); return; }
+    const sal = getCurrentSalaryForSource(item.sourceId);
+    if(!(sal > 0)){ toast('No current salary found for this company'); return; }
+    item.salaryPct = rawAmt;
+    item.amount = Math.round(sal * rawAmt) / 100;
+  }
   const isNew = !id;
+  const allMode = activeYear === 'all';
+  const yr = allMode ? new Date().getFullYear() : +activeYear;
+
+  // Months that were already configured before this save (so editing never re-creates old entries)
+  let prevMonths = [];
+  if(id){
+    let old = DB.bonusTypes.find(x=>x.id===id);
+    if(!old && _mirror && _mirror.years){ for(const yd of Object.values(_mirror.years)){ const f=(yd.bonusTypes||[]).find(x=>x.id===id); if(f){ old=f; break; } } }
+    if(old) prevMonths = parseTypicalMonths(old.months);
+  }
+
   if(id){
     const i=DB.bonusTypes.findIndex(x=>x.id===id);
     if(i>=0) DB.bonusTypes[i]=item; else DB.bonusTypes.push(item);
@@ -14192,75 +14280,104 @@ function saveBonusType(){
   }
   else DB.bonusTypes.push(item);
 
-  // ── Auto-generate pending entries for each typical month ──────────────────
-  if(isNew && item.months){
-    const yr = activeYear==='all' ? new Date().getFullYear() : +activeYear;
-    const typicalMonths = parseTypicalMonths(item.months);
-    let created = 0;
-    // Ensure the correct year bucket exists in _mirror so entries survive saveDB() in 'all' mode
-    if(!_mirror.years) _mirror.years = {};
-    if(!_mirror.years[yr]){
-      _mirror.years[yr] = {};
-      YEAR_KEYS.forEach(k => { _mirror.years[yr][k] = []; });
-      _mirror.years[yr].bonusMonths = buildDefaultBonusMonths(yr);
-    }
-    if(!_mirror.years[yr].bonusEntries) _mirror.years[yr].bonusEntries = [];
-    if(!_mirror.years[yr].bonusTypes)   _mirror.years[yr].bonusTypes   = [];
-    if(!DB.bonusEntries) DB.bonusEntries = [];
-    // Write bonus type into mirror year bucket so it is visible after reload in 'all' mode
-    if(!_mirror.years[yr].bonusTypes.some(t => t.id === item.id)){
-      _mirror.years[yr].bonusTypes.push(item);
-    }
-    typicalMonths.forEach(moName => {
-      const monthKey = moName + ' ' + yr;
-      // Check both DB and the mirror year bucket to avoid duplicates
-      const existsInDB     = DB.bonusEntries.some(e => e.typeId===item.id && e.month===monthKey);
-      const existsInMirror = _mirror.years[yr].bonusEntries.some(e => e.typeId===item.id && e.month===monthKey);
-      if(!existsInDB && !existsInMirror){
-        const effData     = item.calc === 'per_day' ? calcEffectiveDaysForMonth(monthKey) : null;
-        const autoEffDays = effData ? effData.effectiveDays : 0;
-        const autoAmount  = item.calc === 'per_day' ? autoEffDays * (+item.amount || 0) : (+item.amount || 0);
-        const newEntry = {
-          id: Date.now() + created + Math.floor(Math.random()*9999),
-          month: monthKey,
-          paidMonth: '',
-          typeId: item.id,
-          amount: autoAmount,
-          effDays: autoEffDays,
-          status: '⏳ Pending',
-          notes: 'Auto-created from bonus type',
-          autoCreated: true,
-        };
-        // Always write into the mirror year bucket — this is the only guaranteed persist path
-        _mirror.years[yr].bonusEntries.push(newEntry);
-        created++;
-      }
-    });
-    // Immediately persist _mirror to localStorage — don't rely on the 2s debounce
-    try { localStorage.setItem(LS_KEY, JSON.stringify(_mirror)); } catch(e) {}
-    if (_fsAutoSaveEnabled && _fsFileHandle) _debouncedFileSave();
-    toast(`Bonus type saved ✓ — ${created} pending entr${created===1?'y':'ies'} created for ${yr}`);
-  } else {
-    toast('Bonus type saved ✓');
+  // Make sure the target year bucket exists, and that the type itself is stored in it
+  // (in "All Years" view saveDB() does not write year buckets, so this is the only persist path)
+  if(!_mirror.years) _mirror.years = {};
+  if(!_mirror.years[yr]){
+    _mirror.years[yr] = {};
+    YEAR_KEYS.forEach(k => { _mirror.years[yr][k] = []; });
+    _mirror.years[yr].bonusMonths = buildDefaultBonusMonths(yr);
   }
+  const bucket = _mirror.years[yr];
+  if(!bucket.bonusEntries) bucket.bonusEntries = [];
+  if(!bucket.bonusTypes)   bucket.bonusTypes   = [];
+  if(!DB.bonusEntries) DB.bonusEntries = [];
+  if(allMode && !bucket.bonusTypes.some(t => t.id === item.id)) bucket.bonusTypes.push(item);
 
-  saveDB();closeModal('bonusTypeModal');
+  // ── Auto-generate pending entries for each typical month ──────────────────
+  const badTokens = [];
+  const allMonths = parseTypicalMonths(item.months, badTokens);
+  const typicalMonths = allMonths.filter(m => !prevMonths.includes(m));
+  let created = 0, skipped = 0;
+  // FIX: in a specific-year view saveDB() overwrites the year bucket with DB.*, so the entries
+  // MUST be added to DB.bonusEntries there. In "All Years" view they go straight to the bucket.
+  const target = allMode ? bucket.bonusEntries : DB.bonusEntries;
+  typicalMonths.forEach(moName => {
+    const monthKey = moName + ' ' + yr;
+    const exists = DB.bonusEntries.some(e => e.typeId===item.id && e.month===monthKey)
+                || bucket.bonusEntries.some(e => e.typeId===item.id && e.month===monthKey);
+    if(exists){ skipped++; return; }
+    const effData     = item.calc === 'per_day' ? calcEffectiveDaysForMonth(monthKey) : null;
+    const autoEffDays = effData ? effData.effectiveDays : 0;
+    const autoAmount  = item.calc === 'per_day' ? autoEffDays * (+item.amount || 0) : (+item.amount || 0);
+    target.push({
+      id: Date.now() * 1000 + created * 7 + Math.floor(Math.random()*7),
+      month: monthKey,
+      paidMonth: '',
+      typeId: item.id,
+      amount: autoAmount,
+      effDays: autoEffDays,
+      status: '⏳ Pending',
+      notes: 'Auto-created from bonus type',
+      autoCreated: true,
+    });
+    created++;
+  });
+
+  saveDB();
+  // Persist immediately (don't wait for the debounce) — AFTER saveDB so nothing overwrites it
+  try { localStorage.setItem(LS_KEY, JSON.stringify(_mirror)); } catch(e) {}
+  if (_fsAutoSaveEnabled && _fsFileHandle) _debouncedFileSave();
+  closeModal('bonusTypeModal');
+
+  let msg = 'Bonus type saved ✓';
+  if(created) msg += ` — ${created} pending entr${created===1?'y':'ies'} created for ${yr}`;
+  else if(typicalMonths.length && skipped) msg += ' — entries already exist for those months';
+  else if(!String(item.months||'').trim()) msg += ' — no Typical Month(s) set, so no entries were created';
+  if(badTokens.length) msg += ` ⚠ Unrecognized month(s): ${badTokens.join(', ')}`;
+  toast(msg);
+
   // Rebuild DB from mirror so the new entries are visible immediately
-  if (activeYear === 'all') { DB = buildAllYearsDB(); } else { loadDB(); }
+  if (allMode) { DB = buildAllYearsDB(); } else { loadDB(); }
   renderBonus();
 }
 
-// Parse "January, July" or "Jan, Jul" or "all" into array of full MO_NAMES
-function parseTypicalMonths(str){
+// Parse typical months. Accepts: "January, July" · "Jan Jul" · "Jan-Jun" · "March and September"
+// · "Q1" / "Q1, Q3" · French names ("Janvier, Juillet") · "all". Unknown words are reported in `bad`.
+function _bonusMonthIdx(tok){
+  const t = tok.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z]/g,'');
+  if(t.length < 3) return -1;
+  if(t.startsWith('juil')) return 6;
+  if(t.startsWith('juin')) return 5;
+  if(t.startsWith('avr'))  return 3;
+  if(t.startsWith('mai'))  return 4;
+  if(t.startsWith('fev'))  return 1;
+  if(t.startsWith('aou'))  return 7;
+  return MO_NAMES.findIndex(m => m.toLowerCase().startsWith(t.slice(0,3)));
+}
+function parseTypicalMonths(str, bad){
   if(!str) return [];
-  const s = str.trim().toLowerCase();
-  if(s==='all') return [...MO_NAMES];
-  // Try comma/slash/space split
-  return s.split(/[,\/;]+/).map(p => {
-    const t = p.trim();
-    // Find matching month name (partial match ok)
-    return MO_NAMES.find(m => m.toLowerCase().startsWith(t.slice(0,3))) || null;
-  }).filter(Boolean);
+  let s = String(str).trim().toLowerCase();
+  if(/^(all|every|each|monthly|tous|chaque)/.test(s)) return [...MO_NAMES];
+  // Expand ranges like "jan-jun" / "jan to jun"
+  s = s.replace(/([a-zA-Zéèûôàù]{3,})\s*(?:-|–|—|\bto\b|\bthrough\b|\bthru\b|\bà\b|\bau\b)\s*([a-zA-Zéèûôàù]{3,})/g, (m,a,b) => {
+    const i=_bonusMonthIdx(a), j=_bonusMonthIdx(b);
+    if(i<0 || j<0) return m;
+    const out=[]; let k=i;
+    for(let n=0;n<12;n++){ out.push(MO_NAMES[k]); if(k===j) break; k=(k+1)%12; }
+    return ' ' + out.join(' ') + ' ';
+  });
+  const STOP = new Set(['and','et','of','the','month','months','mois','in','on']);
+  const res = [];
+  s.split(/[\s,\/;&+]+/).forEach(tok => {
+    if(!tok || STOP.has(tok)) return;
+    const q = tok.match(/^q([1-4])$/);
+    if(q){ const st=(+q[1]-1)*3; for(let n=0;n<3;n++) res.push(MO_NAMES[st+n]); return; }
+    const idx = _bonusMonthIdx(tok);
+    if(idx >= 0) res.push(MO_NAMES[idx]);
+    else if(Array.isArray(bad)) bad.push(tok);
+  });
+  return [...new Set(res)];
 }
 
 function deleteBonusType(id){
