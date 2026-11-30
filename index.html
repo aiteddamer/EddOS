@@ -2069,7 +2069,7 @@ input, textarea, .kpi-value, td { -webkit-user-select: text; user-select: text; 
            createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail,
            updateProfile }
     from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-  import { getFirestore, doc, getDoc, setDoc, deleteDoc }
+  import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, writeBatch, deleteField }
     from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
   const firebaseConfig = {
@@ -2125,6 +2125,18 @@ input, textarea, .kpi-value, td { -webkit-user-select: text; user-select: text; 
     }
   };
   window._fbSignOut = async () => {
+    // Sign-out wipes the local copy, so first confirm the latest changes are in the cloud.
+    try {
+      const _u = window._fbCurrentUser;
+      if (_u && window._fbDataReady && typeof _mirror !== 'undefined') {
+        try { if (typeof _flushAllYearsToMirror === 'function') _flushAllYearsToMirror(); } catch(e) {}
+        _mirror._lastSync = Date.now();
+        await window._fbSaveUserData(_u.uid, { _mirror, _lastSync: _mirror._lastSync });
+      }
+    } catch(e) {
+      console.warn('Sign-out save failed', e);
+      if (!confirm('\u26a0\ufe0f Your latest changes could not be saved to the cloud.\n\nSigning out will erase them from this device.\n\nSign out anyway?')) return;
+    }
     try { if (window._fbSessionPollTimer) clearInterval(window._fbSessionPollTimer); } catch(e) {}
     try { window._fbSavePatched = false; } catch(e) {}
     try { await signOut(auth); } catch(e) {}
@@ -2206,25 +2218,171 @@ input, textarea, .kpi-value, td { -webkit-user-select: text; user-select: text; 
 
 
   // ── Load user data from Firestore ──
-  window._fbLoadUserData = async (uid) => {
-    try {
-      const snap = await getDoc(doc(db, 'users', uid));
-      return snap.exists() ? snap.data() : null;
-    } catch(e) { console.warn('Firestore read error', e); return null; }
+  // IMPORTANT: errors are NOT swallowed here. `null` means "document does not exist"
+  // (new user). A failed read throws, so login can retry instead of treating a
+  // network/permission error as a brand-new account.
+  window._fbDataReady   = false;   // true only after the cloud copy was loaded successfully
+  window._fbLastSaveOk  = true;    // result of the most recent cloud save
+  let _fbSizeWarned = false;
+  // ══ Cloud storage layer ═══════════════════════════════════════════════════════
+  // Small data -> ONE document  users/{uid}  (field _mirror)                        [v1]
+  // Big data   -> manifest in users/{uid} (_v:2) + parts in users/{uid}/parts/*     [v2]
+  // v2 removes the 1 MiB per-document limit: data is split per year/key into parts of
+  // <= 200K chars, and each save writes ONLY the parts that changed.
+  // Migration v1 -> v2 is non-destructive: parts are written and verified BEFORE the old
+  // _mirror field is removed. Switch happens automatically once data passes ~700 KB.
+  const PART_CHARS   = 200000;
+  const V2_THRESHOLD = 700000;
+  let _v2Known = false;
+  let _lastParts = null;            // Map(partId -> signature) of what the cloud currently holds
+  let _rulesWarned = false;
+  let _q = Promise.resolve();
+  const _serial   = (fn) => { const p = _q.then(fn); _q = p.catch(() => {}); return p; };
+  const _mainRef  = (uid) => doc(db, 'users', uid);
+  const _partRef  = (uid, id) => doc(db, 'users', uid, 'parts', id);
+  const _partsCol = (uid) => collection(db, 'users', uid, 'parts');
+  const _sig = (x) => JSON.stringify([x.u, x.y, x.k, x.i, x.n, x.t]);
+  const _enc = (v) => encodeURIComponent(String(v)).replace(/\./g, '%2E');
+
+  function _unitParts(unit, y, k, json, out) {
+    const pieces = []; let pos = 0;
+    do {
+      let end = Math.min(pos + PART_CHARS, json.length);
+      if (end < json.length) { const c = json.charCodeAt(end - 1); if (c >= 0xD800 && c <= 0xDBFF) end--; }  // never cut a surrogate pair
+      pieces.push(json.slice(pos, end)); pos = end;
+    } while (pos < json.length);
+    pieces.forEach((t, i) => out.set(unit + '~' + i, { u: unit, y: y, k: k, i: i, n: pieces.length, t: t }));
+  }
+  function _splitMirror(m) {
+    const out = new Map(), meta = {}, years = (m.years && typeof m.years === 'object') ? m.years : {};
+    Object.keys(m).forEach(key => { if (key !== 'years') meta[key] = m[key]; });
+    meta.__years = Object.keys(years);
+    _unitParts('meta', null, null, JSON.stringify(meta), out);
+    Object.keys(years).forEach(y => {
+      const yd = years[y];
+      if (yd && typeof yd === 'object' && !Array.isArray(yd)) {
+        Object.keys(yd).forEach(k => {
+          const j = JSON.stringify(yd[k]); if (j === undefined) return;
+          _unitParts('y' + _enc(y) + '__' + _enc(k), String(y), k, j, out);
+        });
+      } else {
+        const j = JSON.stringify(yd); if (j !== undefined) _unitParts('y' + _enc(y) + '__', String(y), null, j, out);
+      }
+    });
+    return out;
+  }
+  function _assemble(docs) {
+    const units = new Map();
+    docs.forEach(x => { if (!units.has(x.u)) units.set(x.u, { y: x.y, k: x.k, n: x.n, p: [] }); units.get(x.u).p[x.i] = x.t; });
+    let mirror = null; const yv = {};
+    units.forEach((u, id) => {
+      for (let i = 0; i < u.n; i++) if (typeof u.p[i] !== 'string') throw new Error('Incomplete cloud data (' + id + ')');
+      const val = JSON.parse(u.p.join(''));
+      if (id === 'meta') mirror = val;
+      else if (u.k === null || u.k === undefined) yv[u.y] = val;
+      else { if (!yv[u.y] || typeof yv[u.y] !== 'object') yv[u.y] = {}; yv[u.y][u.k] = val; }
+    });
+    if (!mirror) throw new Error('Incomplete cloud data (meta missing)');
+    const years = {};
+    (mirror.__years || []).forEach(y => { years[y] = (yv[y] !== undefined) ? yv[y] : {}; });
+    Object.keys(yv).forEach(y => { if (!(y in years)) years[y] = yv[y]; });
+    delete mirror.__years; mirror.years = years;
+    return mirror;
+  }
+  async function _readParts(uid) {
+    const ps = await getDocs(_partsCol(uid));
+    return ps.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  }
+
+  window._fbLoadUserData = async (uid) => {          // errors propagate; null = no document
+    const snap = await getDoc(_mainRef(uid));
+    if (!snap.exists()) { _v2Known = false; _lastParts = null; return null; }
+    const d = snap.data();
+    if (d._v !== 2) { _v2Known = false; _lastParts = null; return d; }
+    const parts = await _readParts(uid);
+    if (parts.length !== d._partsCount) throw new Error('Incomplete cloud data: found ' + parts.length + ' of ' + d._partsCount + ' parts');
+    const mirror = _assemble(parts);
+    _lastParts = new Map(parts.map(x => [x.id, _sig(x)]));
+    _v2Known = true;
+    const out = Object.assign({}, d); delete out._v; delete out._partsCount;
+    out._mirror = mirror;
+    return out;
   };
 
-  // ── Save user data to Firestore ──
+  async function _saveSharded(uid, data, replaceMain) {
+    const desired = _splitMirror(data._mirror), migrating = !_v2Known;
+    if (_lastParts === null) _lastParts = new Map((await _readParts(uid)).map(x => [x.id, _sig(x)]));
+    const ops = [];
+    desired.forEach((x, id) => { if (_lastParts.get(id) !== _sig(x)) ops.push(b => b.set(_partRef(uid, id), x)); });
+    _lastParts.forEach((_s, id) => { if (!desired.has(id)) ops.push(b => b.delete(_partRef(uid, id))); });
+    const main = Object.assign({}, data); delete main._mirror;
+    main._v = 2; main._partsCount = desired.size;
+    if (migrating && !replaceMain) main._mirror = deleteField();      // remove old single-doc copy
+    const setMain = b => replaceMain ? b.set(_mainRef(uid), main) : b.set(_mainRef(uid), main, { merge: true });
+    const commit = async (list, extra) => {
+      for (let i = 0; i < list.length; i += 400) {
+        const b = writeBatch(db); list.slice(i, i + 400).forEach(f => f(b));
+        if (extra && i + 400 >= list.length) extra(b);
+        await b.commit();
+      }
+      if (!list.length && extra) { const b = writeBatch(db); extra(b); await b.commit(); }
+    };
+    if (migrating) {
+      await commit(ops, null);                                         // 1) write parts
+      const back = new Map((await _readParts(uid)).map(x => [x.id, x]));
+      desired.forEach((x, id) => { const r = back.get(id); if (!r || r.t !== x.t || r.n !== x.n) throw new Error('Migration verification failed (' + id + ')'); });
+      await commit([], setMain);                                       // 2) only then switch the manifest
+    } else {
+      await commit(ops, setMain);                                      // parts + manifest in one atomic batch
+    }
+    _lastParts = new Map(Array.from(desired, ([id, x]) => [id, _sig(x)]));
+    _v2Known = true;
+  }
+
   window._fbSaveUserData = async (uid, data) => {
-    try {
-      await setDoc(doc(db, 'users', uid), data, { merge: true });
-    } catch(e) { console.warn('Firestore write error', e); }
+    // Never write before the cloud copy was loaded: memory may still be blank/stale.
+    if (!window._fbDataReady) throw new Error('Cloud data not loaded yet - save blocked to protect your data');
+    return _serial(async () => {
+      let sharded = false;
+      try {
+        const big = data._mirror !== undefined && new Blob([JSON.stringify(data)]).size > V2_THRESHOLD;
+        sharded = data._mirror !== undefined && (_v2Known || big);
+        if (sharded) await _saveSharded(uid, data, false);
+        else await setDoc(_mainRef(uid), data, { merge: true });
+        window._fbLastSaveOk = true;
+      } catch(e) {
+        window._fbLastSaveOk = false;
+        console.warn('Firestore write error', e);
+        if (sharded && e && e.code === 'permission-denied' && !_rulesWarned) {
+          _rulesWarned = true;
+          if (typeof toast === 'function') toast('\u26a0\ufe0f Your data outgrew one document. Add the "parts" rule to your Firestore Rules so saving can continue.');
+        }
+        throw e;   // callers show "Sync failed" instead of a false "Synced"
+      }
+    });
   };
 
-  // ── Delete user data from Firestore (hard reset) ──
   window._fbDeleteUserData = async (uid) => {
-    try {
-      await deleteDoc(doc(db, 'users', uid));
-    } catch(e) { console.warn('Firestore delete error', e); }
+    await _serial(async () => {
+      await deleteDoc(_mainRef(uid));        // main first: if this throws, nothing was changed
+      _v2Known = false;
+      try {                                   // parts cleanup is best-effort (orphans are cleaned on next save)
+        const ps = await getDocs(_partsCol(uid));
+        for (let i = 0; i < ps.docs.length; i += 400) { const b = writeBatch(db); ps.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
+      } catch(e) { console.warn('Parts cleanup failed (harmless)', e); }
+      _lastParts = null;
+    });
+  };
+
+  // Full REPLACE (no merge) - used only by "Restore backup" so no stale keys survive.
+  window._fbReplaceUserData = async (uid, data) => {
+    if (!window._fbDataReady) throw new Error('Cloud data not loaded yet');
+    return _serial(async () => {
+      const big = new Blob([JSON.stringify(data)]).size > V2_THRESHOLD;
+      if (_v2Known || big) await _saveSharded(uid, data, true);
+      else await setDoc(_mainRef(uid), data);
+      window._fbLastSaveOk = true;
+    });
   };
 
   // ── Session enforcement (single active session) ──
@@ -2853,6 +3011,8 @@ window._fbHandleEmailSubmit = function() {
       </button>
       <div class="sb-dropdown-menu" id="sbdd-file-menu">
         <button class="sb-menu-item" onclick="exportFile();_sbClose()">💾 Save File</button>
+        <button class="sb-menu-item" onclick="exportBackupJSON();_sbClose()">📦 Backup (JSON)</button>
+        <button class="sb-menu-item" onclick="_bkPickFile();_sbClose()">♻️ Restore backup</button>
         <button class="sb-menu-item" onclick="startNewYear();_sbClose()">🆕 Start New Year</button>
       </div>
     </div>
@@ -19563,6 +19723,7 @@ window._onFirebaseUser = async function(user) {
   _fbDataLoaded = true;
   window._fbCurrentUser = user;
   _claimLocalCacheFor(user.uid);   // never reuse another account's cached data
+  window._fbDataReady = false;     // block all cloud saves until the cloud copy is loaded
 
   // Show loading state immediately
   const btn  = document.getElementById('_fbGoogleBtn');
@@ -19638,6 +19799,7 @@ window._onFirebaseUser = async function(user) {
       if (msg) msg.textContent = 'Syncing from cloud…';
       _resetMirrorInPlace(fsData._mirror);   // REPLACE, never merge with what was in memory/cache
       _mirror._lastSync = cloudTs;
+      window._fbDataReady = true;   // cloud copy loaded -> saves are safe now
       // Re-derive activeProfile
       activeProfileName  = _mirror.userName  || user.displayName || user.email || 'User';
       activeProfileEmoji = _mirror.userEmoji || '👤';
@@ -19650,6 +19812,7 @@ window._onFirebaseUser = async function(user) {
     activeProfileEmoji = FILE_DATA.userEmoji || '👤';
     activeProfilePin   = null;
     _resetMirrorInPlace(JSON.parse(JSON.stringify(FILE_DATA)));
+    window._fbDataReady = true;   // read succeeded and returned "no document" -> seeding is intended
     // Persist embedded data to Firestore for future logins
     if (window._fbSaveUserData) {
       await window._fbSaveUserData(user.uid, { _mirror: FILE_DATA, _seeded: true, _uid: user.uid });
@@ -19657,6 +19820,7 @@ window._onFirebaseUser = async function(user) {
   } else {
     // Brand new user — no data at all → show onboarding
     _resetMirrorInPlace();   // guarantee a blank slate, never another account's leftovers
+    window._fbDataReady = true;   // read succeeded and returned "no document" -> genuinely new user
     activeProfileName  = user.displayName || user.email || 'User';
     activeProfileEmoji = '👤';
     activeProfilePin   = null;
@@ -19724,6 +19888,7 @@ window._onFirebaseUser = async function(user) {
   } catch(e) {
     // Something went wrong entering the app — reset so user can retry
     console.error('_onFirebaseUser error:', e);
+    window._fbDataReady = false;
     _fbDataLoaded = false;
     const errEl = document.getElementById('_fbErrMsg');
     const spinEl = document.getElementById('_fbLoadingState');
@@ -21391,6 +21556,28 @@ function setupChartClickFilter(chart) {
 async function resetToFresh() {
   if (!confirm('⚠️ Reset EddOS to a completely blank state?\n\nAll data, profile, transactions and settings will be permanently deleted.\n\nThis cannot be undone unless you have a saved file backup.')) return;
 
+  // Offer a backup download before anything is erased.
+  if (confirm('\u{1F4BE} Download a backup file first?\n\nOK = download backup now \u00b7 Cancel = skip')) {
+    try { exportFile(); } catch(e) { console.warn('Backup export failed', e); }
+  }
+  // Typed confirmation for the irreversible step.
+  const _typedReset = prompt('Type DELETE (in capitals) to permanently erase all your data:');
+  if (_typedReset !== 'DELETE') { alert('Reset cancelled \u2014 nothing was changed.'); return; }
+
+  // Delete the cloud copy BEFORE touching local state. If this fails, abort so nothing is lost
+  // and old cloud data cannot silently come back after the reset.
+  const _fbResetUser = window._fbCurrentUser;
+  if (_fbResetUser && window._fbDeleteUserData) {
+    window._fbDataReady = false;   // block any pending save from re-creating the document
+    try {
+      await window._fbDeleteUserData(_fbResetUser.uid);
+    } catch(e) {
+      window._fbDataReady = true;
+      alert('Reset cancelled \u2014 could not delete your cloud data (' + (e.code || e.message || 'error') + ').\n\nNothing was changed. Check your connection and try again.');
+      return;
+    }
+  }
+
   // 1. Build a blank mirror to inject into the file.
   const blankMirror = { userName:'', userEmoji:'👤', userPin:null, years:{}, config:{} };
 
@@ -21467,13 +21654,12 @@ async function resetToFresh() {
   // If Firebase user is signed in: wipe their Firestore doc, then show onboarding
   const fbUser = window._fbCurrentUser;
   if (fbUser) {
-    // Delete Firestore data so next _onFirebaseUser sees a blank slate
-    if (window._fbDeleteUserData) {
-      window._fbDeleteUserData(fbUser.uid).catch(() => {});
-    }
-    // Cancel any pending debounced Firestore save so it doesn't re-write wiped data
+    // Cloud document was already deleted (and verified) at the start of this function.
+    // Cancel any pending debounced Firestore save so it doesn't re-write wiped data.
     window._fbSavePatched = false;
-    if (window._fbSaveTimer) { clearTimeout(window._fbSaveTimer); window._fbSaveTimer = null; }
+    try { clearTimeout(_fbSaveTimer); } catch(e) {}
+    // In-memory state is now the intended blank slate -> onboarding may save again.
+    window._fbDataReady = true;
 
     // Reset _fbDataLoaded so _onFirebaseUser can run again after onboarding finishes
     window._fbDataLoaded = false;
@@ -27473,7 +27659,7 @@ function _cfgCommit() {
     } finally {
       _idleHideWarning();
       if (typeof toast === 'function') {
-        try { toast('🔒 Signed out after inactivity — your data was saved to the cloud'); } catch(e) {}
+        try { toast(window._fbLastSaveOk === false ? '🔒 Signed out after inactivity' : '🔒 Signed out after inactivity — your data was saved to the cloud'); } catch(e) {}
       }
       if (window._fbSignOut) {
         window._fbSignOut();
@@ -27530,5 +27716,147 @@ function _cfgCommit() {
     }
   };
 })();
+</script>
+
+<script>
+/* ===== EddOS BACKUP & RESTORE ===== */
+function _bkEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function _bkStats(m){
+  var out = {years:{}, records:0};
+  if (!m || typeof m !== 'object') return out;
+  var ys = (m.years && typeof m.years === 'object') ? m.years : {};
+  Object.keys(ys).forEach(function(y){
+    var n = 0, yd = ys[y];
+    if (yd && typeof yd === 'object') Object.values(yd).forEach(function(v){ if (Array.isArray(v)) n += v.length; });
+    out.years[y] = n; out.records += n;
+  });
+  return out;
+}
+function _bkDownload(name, text, type){
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type:type}));
+  a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+function _bkSnapshot(tag){
+  try { if (typeof _flushAllYearsToMirror === 'function') _flushAllYearsToMirror(); } catch(e) {}
+  var u = window._fbCurrentUser || {};
+  var payload = { app:'EddOS', format:'eddos-backup', version:1, exportedAt:new Date().toISOString(),
+    uid:u.uid||null, email:u.email||null, userName:_mirror.userName||'', stats:_bkStats(_mirror), mirror:_mirror };
+  var nm = String(_mirror.userName||'data').replace(/[^\w\-]+/g,'_');
+  _bkDownload('eddos-'+tag+'-'+nm+'-'+new Date().toISOString().slice(0,10)+'.json', JSON.stringify(payload), 'application/json');
+}
+function exportBackupJSON(){
+  if (!window._fbDataReady) { toast('\u26a0\ufe0f Wait until your cloud data has loaded, then try again.'); return; }
+  _bkSnapshot('backup');
+  try { localStorage.setItem('eddos_lastBackup', String(Date.now())); } catch(e) {}
+  toast('\u{1F4BE} Backup downloaded \u2713 \u2014 keep it somewhere safe');
+}
+/* Accepts: new JSON backup, raw mirror JSON, or an old "Save File" .html export */
+function _bkParse(text){
+  var obj = null, owner = null, exportedAt = null, t = text.replace(/^\uFEFF/, '').trim();
+  if (t.charAt(0) === '{') {
+    var j = JSON.parse(t);
+    if (j && j.format === 'eddos-backup' && j.mirror) { obj = j.mirror; owner = j.uid || null; exportedAt = j.exportedAt || null; }
+    else if (j && typeof j === 'object' && (j.years || j.config)) obj = j;
+  } else {
+    var re = /\/\*INJECT_DATA\*\/([\s\S]*?)\/\*END_INJECT\*\//g, m;
+    while ((m = re.exec(t))) {
+      try { var d = JSON.parse(m[1]); if (d && typeof d === 'object' && !Array.isArray(d) && (d.years || d.config || d.userName)) { obj = d; break; } } catch(e) {}
+    }
+    var mo = t.match(/\/\*INJECT_OWNER\*\/("[^"]*"|null)\/\*END_OWNER\*\//);
+    if (mo) { try { owner = JSON.parse(mo[1]); } catch(e) {} }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.__reset__) throw new Error('This file does not contain EddOS data.');
+  return { mirror:obj, owner:owner, exportedAt:exportedAt };
+}
+function _bkPickFile(){
+  if (!window._fbCurrentUser || !window._fbDataReady) { toast('\u26a0\ufe0f Sign in and wait for cloud data to load first.'); return; }
+  var i = document.getElementById('_bkRestoreInput');
+  if (!i) { i = document.createElement('input'); i.type = 'file'; i.id = '_bkRestoreInput'; i.accept = '.json,.html,application/json,text/html'; i.style.display = 'none'; i.onchange = _bkOnFile; document.body.appendChild(i); }
+  i.value = ''; i.click();
+}
+function _bkOnFile(ev){
+  var f = ev.target.files && ev.target.files[0]; if (!f) return;
+  var r = new FileReader();
+  r.onload = function(){ try { _bkShowPreview(_bkParse(String(r.result)), f.name); } catch(e) { alert('\u274c Cannot restore: ' + (e.message || e)); } };
+  r.onerror = function(){ alert('\u274c Could not read the file.'); };
+  r.readAsText(f);
+}
+function _bkShowPreview(p, fileName){
+  var st = _bkStats(p.mirror);
+  if (st.records === 0 && !p.mirror.userName) { alert('This backup is empty \u2014 nothing to restore.'); return; }
+  try { if (typeof _flushAllYearsToMirror === 'function') _flushAllYearsToMirror(); } catch(e) {}
+  var cur = _bkStats(_mirror), u = window._fbCurrentUser;
+  var other = p.owner && u && p.owner !== u.uid;
+  var yrs = Object.keys(st.years).sort().map(function(y){ return _bkEsc(y) + ': ' + st.years[y]; }).join(' \u00b7 ') || '\u2014';
+  var old = document.getElementById('_bkModal'); if (old) old.remove();
+  var w = document.createElement('div'); w.id = '_bkModal';
+  w.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+  var bs = 'padding:9px 18px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit;';
+  w.innerHTML = '<div style="background:var(--surface);color:var(--text);border:1px solid var(--border2);border-radius:14px;padding:24px;max-width:440px;width:100%;max-height:90vh;overflow:auto;font-family:inherit">'
+    + '<div style="font-size:18px;font-weight:700;margin-bottom:10px">\u267b\ufe0f Restore backup</div>'
+    + '<div style="font-size:13px;line-height:1.7;color:var(--text2)"><b>File:</b> ' + _bkEsc(fileName) + '<br>'
+    + (p.exportedAt ? '<b>Backup date:</b> ' + _bkEsc(new Date(p.exportedAt).toLocaleString()) + '<br>' : '')
+    + '<b>Profile:</b> ' + _bkEsc(p.mirror.userName || '\u2014') + '<br><b>Records in backup:</b> ' + st.records + '<br><b>Per year:</b> ' + yrs + '</div>'
+    + '<div style="margin-top:12px;padding:10px;border-radius:8px;background:var(--surface2);font-size:12px;color:var(--text2)">Current data in your account: <b>' + cur.records + '</b> records. Restoring <b>replaces everything</b> in your cloud account with this backup.'
+    + (cur.records > 0 ? ' A safety copy of your current data is downloaded first.' : '') + '</div>'
+    + (other ? '<div style="margin-top:10px;font-size:12px;color:var(--danger)">\u26a0\ufe0f This backup was made by a different sign-in account. Restore only if it is your data.</div>' : '')
+    + '<div id="_bkMsg" style="margin-top:10px;font-size:12px;color:var(--text2)"></div>'
+    + '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">'
+    + '<button id="_bkCancel" style="' + bs + 'border:1px solid var(--border2);background:var(--surface2);color:var(--text2)">Cancel</button>'
+    + '<button id="_bkGo" style="' + bs + 'border:none;background:var(--accent);color:#000;font-weight:700">Restore</button></div></div>';
+  document.body.appendChild(w);
+  w.querySelector('#_bkCancel').onclick = function(){ w.remove(); };
+  w.querySelector('#_bkGo').onclick = function(){ _bkApply(p, w); };
+}
+async function _bkApply(p, w){
+  var go = w.querySelector('#_bkGo'), cancel = w.querySelector('#_bkCancel'), msg = w.querySelector('#_bkMsg');
+  var u = window._fbCurrentUser;
+  if (!u || !window._fbDataReady) { msg.textContent = 'Not signed in or cloud not ready.'; return; }
+  go.disabled = cancel.disabled = true;
+  var before = JSON.parse(JSON.stringify(_mirror)), cur = _bkStats(_mirror);
+  try {
+    if (cur.records > 0) { msg.textContent = 'Saving a safety copy of your current data\u2026'; _bkSnapshot('before-restore'); await new Promise(function(r){ setTimeout(r, 800); }); }
+    msg.textContent = 'Restoring to cloud\u2026';
+    var next = JSON.parse(JSON.stringify(p.mirror));
+    next._lastSync = Date.now();
+    try { clearTimeout(_fbSaveTimer); } catch(e) {}
+    _resetMirrorInPlace(next);   // memory first, so a pending autosave cannot write old data back
+    await window._fbReplaceUserData(u.uid, { _mirror:next, _lastSync:next._lastSync, _restoredAt:Date.now(), _uid:u.uid });
+    window._fbDataReady = false; // lock all further cloud saves until the reload
+    msg.textContent = 'Verifying\u2026';
+    var back = await window._fbLoadUserData(u.uid);
+    var a = _bkStats(back && back._mirror), b = _bkStats(next);
+    if (!back || !back._mirror || a.records !== b.records || JSON.stringify(a.years) !== JSON.stringify(b.years)) throw new Error('Verification failed \u2014 the cloud copy does not match the backup.');
+    msg.style.color = 'var(--surplus)';
+    msg.textContent = '\u2705 Restored and verified (' + b.records + ' records). Reloading\u2026';
+    setTimeout(function(){ location.reload(); }, 1200);
+  } catch(e) {
+    window._fbDataReady = true;
+    _resetMirrorInPlace(before);
+    msg.style.color = 'var(--danger)';
+    msg.textContent = '\u274c Restore failed: ' + (e.code || e.message || e) + '. Close this and try again.';
+    go.disabled = cancel.disabled = false;
+  }
+}
+/* Restore shortcut on the onboarding screen (shown when the cloud document is missing/empty) */
+(function(){
+  var b = document.createElement('button');
+  b.textContent = '\u267b\ufe0f Restore from backup';
+  b.style.cssText = 'display:none;position:fixed;bottom:16px;right:16px;z-index:100000;padding:10px 16px;border-radius:8px;border:1px solid var(--border2);background:var(--surface);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit';
+  b.onclick = _bkPickFile; document.body.appendChild(b);
+  setInterval(function(){
+    var o = document.getElementById('createProfileOverlay');
+    b.style.display = (o && getComputedStyle(o).display !== 'none' && window._fbCurrentUser && window._fbDataReady) ? 'block' : 'none';
+  }, 1000);
+})();
+/* Backup reminder: once per session if the last backup is older than 7 days */
+setTimeout(function(){
+  try {
+    if (window._fbDataReady && _bkStats(_mirror).records > 0 && Date.now() - (+localStorage.getItem('eddos_lastBackup') || 0) > 7*864e5)
+      toast('\u{1F4BE} No backup in 7+ days \u2014 open the menu \u2192 Backup (JSON)');
+  } catch(e) {}
+}, 12000);
 </script>
 </body></html>
