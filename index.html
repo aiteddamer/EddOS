@@ -9748,7 +9748,7 @@ function renderFriends(){
   const totalLent  = calcs.reduce((a,c)=>a+c.loaned,0);
   const totalOwed  = calcs.reduce((a,c)=>a+Math.max(0,c.owes),0);
   const totalIOwe  = calcs.reduce((a,c)=>a+Math.max(0,-c.owes),0);
-  const netBalance = totalLent - totalOwed - totalIOwe;
+  const netBalance = totalOwed - totalIOwe; // positive = owed to you, negative = you owe
 
   // ── KPI row: They owe me / I owe them / Net ───────────────────────────────
   document.getElementById('friendsKpis').innerHTML = [
@@ -9781,7 +9781,7 @@ function renderFriends(){
       .map(t => {
         const isLent = t.type === '💸 Expense';
         const dirClass = isLent ? 'tag-expense' : 'tag-income';
-        const dirLabel = isLent ? 'lent' : 'paid back';
+        const dirLabel = isLent ? 'you gave' : 'you received';
         const dirColor = isLent ? 'var(--deficit)' : 'var(--surplus)';
         return `<div style="display:grid;grid-template-columns:90px 1fr auto auto;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);margin-bottom:4px">
           <span style="font-size:11px;font-family:'DM Mono',monospace;color:var(--text3)">${t.date||'—'}</span>
