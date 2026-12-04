@@ -1126,6 +1126,16 @@ td { transition: background 0.1s; }
 .hcal-day.weekend.holiday-islamic-pending { background: inherit; border-color: inherit; color: inherit; }
 .hcal-day.leave-day { background: rgba(var(--accent2-rgb),0.12); border-color: rgba(var(--accent2-rgb),0.35); color: var(--accent2); }
 .hcal-day.sick-day { background: rgba(251,146,60,0.12); border-color: rgba(251,146,60,0.35); color: var(--warn); }
+.hcal-day.leave-est { background: repeating-linear-gradient(135deg, rgba(var(--accent2-rgb),0.10) 0 4px, rgba(var(--accent2-rgb),0.02) 4px 8px); border: 1.5px dashed rgba(var(--accent2-rgb),0.6); color: var(--accent2); }
+.hcal-day.sick-est { background: repeating-linear-gradient(135deg, rgba(251,146,60,0.12) 0 4px, rgba(251,146,60,0.02) 4px 8px); border: 1.5px dashed rgba(251,146,60,0.65); color: var(--warn); }
+.hcal-day.leave-est .hcal-day-dot { background: var(--accent2); opacity: 0.55; }
+.hcal-day.sick-est .hcal-day-dot { background: var(--warn); opacity: 0.55; }
+.leave-confirm-panel { margin-top: 12px; padding: 10px 12px; background: rgba(var(--accent2-rgb),0.06); border: 1px dashed rgba(var(--accent2-rgb),0.4); border-radius: 8px; }
+.leave-confirm-title { font-size: 10px; font-weight: 700; color: var(--accent2); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; font-family: 'DM Mono', monospace; }
+.leave-confirm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.leave-confirm-row:first-of-type { border-top: none; }
+.leave-confirm-btn { padding: 5px 12px; background: rgba(52,199,89,0.14); border: 1px solid rgba(52,199,89,0.5); color: var(--surplus); border-radius: 6px; cursor: pointer; font-size: 11px; font-weight: 700; font-family: 'DM Mono', monospace; white-space: nowrap; }
+.leave-confirm-btn:hover { background: rgba(52,199,89,0.25); }
 .hcal-day-num { font-size: 11px; font-weight: 700; line-height: 1; }
 .hcal-day-dot { width: 4px; height: 4px; border-radius: 50%; margin-top: 2px; }
 .hcal-day.holiday-fixed .hcal-day-dot { background: #ff4d6d; }
@@ -3057,7 +3067,9 @@ window._fbHandleEmailSubmit = function() {
 <span style="display:flex;align-items:center;gap:4px;color:#f59e0b"><span style="width:10px;height:10px;border-radius:3px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.38);display:inline-block"></span>Islamic (est.)</span>
 <span style="display:flex;align-items:center;gap:4px;color:var(--accent2)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(var(--accent2-rgb),0.12);border:1px solid rgba(var(--accent2-rgb),0.35);display:inline-block"></span>Leave / Congé</span>
 <span style="display:flex;align-items:center;gap:4px;color:var(--warn)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(251,146,60,0.12);border:1px solid rgba(251,146,60,0.35);display:inline-block"></span>Sick Day</span>
+<span style="display:flex;align-items:center;gap:4px;color:var(--accent2)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(var(--accent2-rgb),0.06);border:1.5px dashed rgba(var(--accent2-rgb),0.6);display:inline-block"></span>Leave (estimated)</span>
 </div>
+<div id="dashLeaveConfirm"></div>
 </div>
 <div class="table-card">
 <div class="section-header">
@@ -4646,6 +4658,10 @@ window._fbHandleEmailSubmit = function() {
 <div class="form-group">
 <label class="form-label">Note (optional)</label>
 <input class="form-input" id="leave_note" placeholder="e.g. Family trip"/>
+</div>
+<div class="form-group">
+<label class="form-label">Status</label>
+<select class="form-input" id="leave_status"><option value="auto">Auto (future = estimated, past = confirmed)</option><option value="estimated">⏳ Estimated — not confirmed yet</option><option value="confirmed">✅ Confirmed</option></select>
 </div>
 <!-- Legacy fields kept for saveLeave() compat, hidden -->
 <div style="display:none">
@@ -9762,7 +9778,7 @@ function renderLeave(){
   const remaining = _lst.ok ? _lst.balance : (totalAccrued - totalCongeTakenAtJob);
 
   // Upcoming leave entries
-  const upcoming = getAllLeaveEntries().filter(e => e.startDate && new Date(e.endDate||e.startDate) >= today).slice(0,3);
+  const upcoming = getAllLeaveEntries().filter(e => e.startDate && new Date(e.endDate||e.startDate) >= today).sort((a,b)=>a.startDate.localeCompare(b.startDate)).slice(0,3);
 
   // Determine yearly days from active policy (supports FR_CDI=25, FR_CDD=30, custom, etc.)
   const _activePos = getActiveCareerPos();
@@ -9999,12 +10015,18 @@ function renderLeave(){
     const editFn = e.id ? `openLeaveModalEdit(${delKey})` : '';
     const label = e.startDate ? `${e.startDate} → ${e.endDate||e.startDate}` : e.month;
     const days = e.startDate ? countWorkingDays(e.startDate, e.endDate||e.startDate) : e.days;
+    const _est = e.startDate && leaveStatusOf(e) === 'estimated';
+    const _stBadge = e.startDate ? (_est
+      ? `<span style="font-size:9px;margin-left:6px;padding:1px 6px;border-radius:8px;border:1px dashed var(--accent2);color:var(--accent2);font-family:'DM Mono',monospace">⏳ estimated</span>`
+      : `<span style="font-size:9px;margin-left:6px;padding:1px 6px;border-radius:8px;background:rgba(52,199,89,0.14);color:var(--surplus);font-family:'DM Mono',monospace">✓ confirmed</span>`) : '';
+    const _confirmBtn = (_est && e.id) ? `<button class="leave-confirm-btn" onclick="confirmLeaveEntry('${e.id}')" style="margin-right:4px">✓ Confirm</button>` : '';
     return `<tr>
-      <td>${label}</td>
+      <td>${label}${_stBadge}</td>
       <td><span class="tag ${e.type==='Sick Day'?'tag-pending':'tag-paid'}">${e.type||'Annual Leave'}</span></td>
       <td class="amount-neg">${days} days</td>
       <td style="color:var(--text3);font-size:11px">${e.note||''}</td>
       <td style="white-space:nowrap">
+        ${_confirmBtn}
         ${editFn ? `<button onclick="${editFn}" style="background:none;border:none;color:var(--text3);cursor:pointer;padding:2px 5px;font-size:12px" title="Edit" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--text3)'">✏️</button>` : ''}
         <button onclick="${delFn}" style="background:none;border:none;color:var(--text3);cursor:pointer;padding:2px 5px;font-size:12px" title="Delete" onmouseover="this.style.color='var(--deficit)'" onmouseout="this.style.color='var(--text3)'">✕</button>
       </td>
@@ -10059,7 +10081,7 @@ function renderLeave(){
     </div>
     ${upcoming.length?`<div style="margin-bottom:12px;padding:10px 14px;background:rgba(var(--accent3-rgb),0.07);border:1px solid rgba(var(--accent3-rgb),0.2);border-radius:8px">
       <div style="font-size:10px;font-weight:700;color:var(--accent3);margin-bottom:6px;text-transform:uppercase;letter-spacing:1px">📅 Upcoming Leave</div>
-      ${upcoming.map(e=>`<div style="font-size:12px;margin-bottom:3px">${e.startDate} → ${e.endDate||e.startDate} · <span style="color:var(--text2)">${e.type}</span>${e.note?` · ${e.note}`:''}</div>`).join('')}
+      ${upcoming.map(e=>`<div style="font-size:12px;margin-bottom:3px">${e.startDate} → ${e.endDate||e.startDate} · <span style="color:var(--text2)">${e.type}</span>${e.note?` · ${e.note}`:''}${leaveStatusOf(e)==='estimated'?` · <span style="color:var(--accent2)">⏳ estimated</span> <button class="leave-confirm-btn" onclick="confirmLeaveEntry('${e.id}')" style="padding:2px 8px;font-size:10px;margin-left:4px">✓ Confirm</button>`:` · <span style="color:var(--surplus)">✓ confirmed</span>`}</div>`).join('')}
     </div>`:''}
     <div style="margin-bottom:8px">
       <div style="font-size:11px;font-weight:700;color:var(--text2);margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">${_leaveListTitle}</div>
@@ -11742,6 +11764,7 @@ function openLeaveModal(){
   document.getElementById('leave_end_date').value = today;
   document.getElementById('leave_type').value = 'Annual Leave';
   document.getElementById('leave_note').value = '';
+  const _lsSel = document.getElementById('leave_status'); if (_lsSel) _lsSel.value = 'auto';
   document.getElementById('leaveDayPreview').style.display = 'none';
   // Render quick presets — next few weeks
   const presets = [];
@@ -11761,7 +11784,7 @@ function openLeaveModal(){
 }
 
 function openLeaveModalEdit(id) {
-  const entry = DB.leaveEntries.find(e => String(e.id) === String(id));
+  const entry = getAllLeaveEntries().find(e => String(e.id) === String(id));
   if (!entry) return;
   document.getElementById('leave_edit_id').value = id;
   document.getElementById('leaveModalTitle').textContent = 'Edit Leave';
@@ -11769,6 +11792,7 @@ function openLeaveModalEdit(id) {
   document.getElementById('leave_end_date').value = entry.endDate || entry.startDate || '';
   document.getElementById('leave_type').value = entry.type || 'Annual Leave';
   document.getElementById('leave_note').value = entry.note || '';
+  const _lsSel2 = document.getElementById('leave_status'); if (_lsSel2) _lsSel2.value = entry.status || 'auto';
   document.getElementById('leavePresets').innerHTML = '';
   previewLeaveDays();
   openModal('leaveEntryModal');
@@ -12173,6 +12197,58 @@ function renderEffDaysBreakdown() {
     </div>`;
 }
 
+// ─── LEAVE STATUS (estimated vs confirmed) ───────────────────────────────────
+function _leaveTodayStr() {
+  const n = new Date();
+  return n.getFullYear() + '-' + String(n.getMonth()+1).padStart(2,'0') + '-' + String(n.getDate()).padStart(2,'0');
+}
+// Explicit status wins; legacy entries: future = estimated, started/past = confirmed
+function leaveStatusOf(e) {
+  if (e && (e.status === 'estimated' || e.status === 'confirmed')) return e.status;
+  return (e && e.startDate && e.startDate > _leaveTodayStr()) ? 'estimated' : 'confirmed';
+}
+function _leaveEachDate(startStr, endStr, fn) {
+  let d = new Date(startStr + 'T12:00:00'); const end = new Date((endStr || startStr) + 'T12:00:00');
+  let guard = 0;
+  while (d <= end && guard++ < 800) {
+    fn(d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'));
+    d.setDate(d.getDate() + 1);
+  }
+}
+function confirmLeaveEntry(id) {
+  let found = false;
+  const apply = e => { if (String(e.id) === String(id)) { e.status = 'confirmed'; found = true; } };
+  if (_mirror && _mirror.years) Object.values(_mirror.years).forEach(yd => (yd.leaveEntries || []).forEach(apply));
+  (DB.leaveEntries || []).forEach(apply);
+  if (!found) { toast('Leave entry not found'); return; }
+  Object.keys(_effDaysMemo).forEach(k => delete _effDaysMemo[k]);
+  try { localStorage.setItem(LS_KEY, JSON.stringify(_mirror)); } catch(e) {}
+  if (typeof _fsAutoSaveEnabled !== 'undefined' && _fsAutoSaveEnabled && _fsFileHandle) _debouncedFileSave();
+  try { if (activeYear === 'all') { DB = buildAllYearsDB(); } else { loadDB(); } } catch(e) {}
+  try { renderLeave(); } catch(e) {}
+  try { renderDashCalendar(); } catch(e) {}
+  toast('Leave confirmed ✅ — logged in Work Calendar');
+}
+function renderLeaveConfirmPanel() {
+  const box = document.getElementById('dashLeaveConfirm');
+  if (!box) return;
+  const pend = getAllLeaveEntries().filter(e => e.startDate && leaveStatusOf(e) === 'estimated')
+    .sort((a,b) => a.startDate.localeCompare(b.startDate));
+  if (!pend.length) { box.innerHTML = ''; return; }
+  const shown = pend.slice(0, 6);
+  box.innerHTML = `<div class="leave-confirm-panel">
+    <div class="leave-confirm-title">⏳ Estimated leaves — confirm when approved</div>
+    ${shown.map(e => {
+      const n = countWorkingDays(e.startDate, e.endDate || e.startDate);
+      return `<div class="leave-confirm-row">
+        <div>${e.startDate} → ${e.endDate || e.startDate} · <span style="color:var(--text2)">${e.type || 'Annual Leave'}</span> · <b>${n}d</b>${e.note ? ` · <span style="color:var(--text3)">${e.note}</span>` : ''}</div>
+        <button class="leave-confirm-btn" onclick="confirmLeaveEntry('${e.id}')">✓ Confirm</button>
+      </div>`;
+    }).join('')}
+    ${pend.length > shown.length ? `<div style="font-size:10px;color:var(--text3);margin-top:6px;font-family:'DM Mono',monospace">+${pend.length - shown.length} more in Leave Tracker</div>` : ''}
+  </div>`;
+}
+
 // ─── DASHBOARD CALENDAR ───────────────────────────────────────────────────────
 let _dashCalYear = new Date().getFullYear();
 let _dashCalMonth = new Date().getMonth();
@@ -12204,18 +12280,17 @@ function renderDashCalendar() {
   const weights = getPolicyWeights(pos);
   const dayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 
-  // Build leave/sick sets for this month
-  const leaveDates = {}, sickDates = {};
-  (DB.leaveEntries||[]).forEach(e => {
+  // Build leave/sick sets for this month (ALL years' entries, confirmed + estimated)
+  const leaveDates = {}, sickDates = {};   // value: 'confirmed' | 'estimated'
+  getAllLeaveEntries().forEach(e => {
     if (!e.startDate) return;
-    let d = new Date(e.startDate), end = new Date(e.endDate||e.startDate);
-    while (d <= end) {
-      const ds = d.toISOString().split('T')[0];
+    const st = leaveStatusOf(e);
+    _leaveEachDate(e.startDate, e.endDate || e.startDate, ds => {
       if (+ds.slice(0,4)===yr && +ds.slice(5,7)-1===mo) {
-        if (e.type==='Sick Day') sickDates[ds]=true; else leaveDates[ds]=true;
+        const bucket = e.type==='Sick Day' ? sickDates : leaveDates;
+        if (bucket[ds] !== 'confirmed') bucket[ds] = st;   // confirmed wins on overlap
       }
-      d.setDate(d.getDate()+1);
-    }
+    });
   });
 
   let html = dayNames.map(d=>`<div class="hcal-dayname">${d}</div>`).join('');
@@ -12236,14 +12311,15 @@ function renderDashCalendar() {
       cls = isPending ? 'holiday-islamic-pending' : hol.type === 'fixed' ? 'holiday-fixed' : 'holiday-islamic';
       tip = 'Holiday — ' + hol.name + (isPending ? ' (est.)' : '');
     } else if (w===0) { cls='weekend'; tip=dateStr; }
-    else if (isLeave) { cls='leave-day'; tip='Congé'; }
-    else if (isSick) { cls='sick-day'; tip='Sick Day'; }
+    else if (isLeave) { cls = isLeave==='estimated' ? 'leave-est' : 'leave-day'; tip = isLeave==='estimated' ? 'Congé — estimated (not confirmed)' : 'Congé ✓ confirmed'; }
+    else if (isSick) { cls = isSick==='estimated' ? 'sick-est' : 'sick-day'; tip = isSick==='estimated' ? 'Sick Day — estimated (not confirmed)' : 'Sick Day ✓ confirmed'; }
     html += `<div class="hcal-day ${cls}${isToday?' today-day':''}" title="${tip||dateStr}">
       <div class="hcal-day-num">${day}</div>
       ${cls!=='normal'&&cls!=='weekend'?'<div class="hcal-day-dot"></div>':''}
     </div>`;
   }
   grid.innerHTML = html;
+  try { renderLeaveConfirmPanel(); } catch(e) { console.warn(e); }
 
   // Update badge
   const effData = calcEffectiveDaysForMonth(moKey);
@@ -12426,6 +12502,8 @@ function saveLeaveRange() {
   const endDate = document.getElementById('leave_end_date').value;
   const type = document.getElementById('leave_type').value;
   const note = document.getElementById('leave_note').value;
+  const _stPick = (document.getElementById('leave_status')||{}).value || 'auto';
+  const status = _stPick === 'auto' ? (startDate > _leaveTodayStr() ? 'estimated' : 'confirmed') : _stPick;
   if (!startDate) { toast('Please select a start date'); return; }
   const days = countWorkingDays(startDate, endDate || startDate);
   const d = new Date(startDate);
@@ -12441,7 +12519,7 @@ function saveLeaveRange() {
   if (!_mirror.years[entryYr].leaveEntries) _mirror.years[entryYr].leaveEntries = [];
 
   if (editId) {
-    const updated = { id: +editId, startDate, endDate: endDate||startDate, month, days, type, note };
+    const updated = { id: +editId, startDate, endDate: endDate||startDate, month, days, type, note, status };
     const mirrorIdx = _mirror.years[entryYr].leaveEntries.findIndex(e => String(e.id) === String(editId));
     if (mirrorIdx >= 0) {
       _mirror.years[entryYr].leaveEntries[mirrorIdx] = updated;
@@ -12457,7 +12535,7 @@ function saveLeaveRange() {
       if (idx >= 0) DB.leaveEntries[idx] = updated;
     }
   } else {
-    const newEntry = { id: Date.now(), startDate, endDate: endDate||startDate, month, days, type, note };
+    const newEntry = { id: Date.now(), startDate, endDate: endDate||startDate, month, days, type, note, status };
     _mirror.years[entryYr].leaveEntries.push(newEntry);
     if (activeYear !== 'all' && +activeYear === entryYr) DB.leaveEntries.push(newEntry);
   }
@@ -12467,6 +12545,7 @@ function saveLeaveRange() {
   if (activeYear === 'all') { DB = buildAllYearsDB(); } else { loadDB(); }
   closeModal('leaveEntryModal');
   renderLeave();
+  try { renderDashCalendar(); } catch(e) {}
   toast(editId ? `Leave updated: ${days} working days ✓` : `Leave saved: ${days} working days ✓`);
 }
 
