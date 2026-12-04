@@ -5662,8 +5662,58 @@ const DEFAULT_BUDGETS = {
   '🚗 Transport':500,'💡 Utilities':400,'📱 Phone/Internet':200,'🏥 Health & Medical':300,
   '💻 Technology':500,'🎮 Gaming':300,'🏋️ Fitness':300,'✈️ Travel':1000,
   '📚 Education':500,'🎁 Gifts / Donations':300,'💊 Pharmacy':200,
-  '🧴 Personal Care':200,'💰 Savings':2000,'💸 Other Expense':500
+  '🧴 Personal Care':200,'💰 Savings':2000,'💸 Other Expense':500,
+  '🎬 Entertainment':0,'👗 Clothing':0,'🔄 Subscriptions':0,'💳 Credit/Loan':0
 };
+// Every category that has a budget or spending gets an envelope
+function _envelopeEntries(spentMap, budgets){
+  const keys=new Set([...Object.keys(DEFAULT_BUDGETS), ...Object.keys(spentMap||{})]);
+  return [...keys].map(c=>[c, DEFAULT_BUDGETS[c]||0])
+    .filter(([c,d])=>{
+      const pick=(DB.settings&&DB.settings.envelopeShow||{})[c];   // the user's choice wins
+      return pick!==undefined ? pick : (spentMap[c]||0)>0 || (budgets[c]!==undefined?budgets[c]:d)>0;
+    });
+}
+// ── Show / hide envelope categories (saved with your data) ──
+let _envPick = null;   // {month, gridId} the picker was opened from
+function openEnvelopePicker(month, gridId){
+  _envPick={month:month||'', gridId:gridId||''};
+  const spent=getCategoryTotals(_envPick.month), budgets=getBudgetsForMonth(_envPick.month);
+  const shown=new Set(_envelopeEntries(spent,budgets).map(e=>e[0]));
+  const cats=[...new Set([...Object.keys(DEFAULT_BUDGETS), ...Object.keys(spent)])];
+  document.getElementById('envPicker')?.remove();
+  const box=document.createElement('div');
+  box.id='envPicker'; box.className='modal-overlay open';
+  box.innerHTML=`<div class="modal" style="max-width:420px">
+    <div class="modal-header"><span>👁 Show / hide categories</span><button class="modal-close" onclick="document.getElementById('envPicker').remove()">✕</button></div>
+    <div class="modal-body" style="max-height:55vh;overflow:auto">${cats.map(c=>{
+      const safe=c.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+      return `<label style="display:flex;gap:10px;align-items:center;padding:6px 0;cursor:pointer"><input type="checkbox" data-cat="${safe}" ${shown.has(c)?'checked':''} onchange="setEnvelopeShown(this.dataset.cat,this.checked)"/>${safe}</label>`;
+    }).join('')}</div>
+    <div class="modal-footer"><button class="btn-cancel" onclick="resetEnvelopeShown()">Reset to automatic</button><button class="btn-save" onclick="document.getElementById('envPicker').remove()">Done</button></div>
+  </div>`;
+  document.body.appendChild(box);
+}
+function _refreshEnvelopes(){
+  saveDB();
+  if(_envPick && _envPick.gridId) renderEnvelopes(_envPick.month,_envPick.gridId); else renderDashboard();
+}
+function setEnvelopeShown(cat, on){
+  if(!DB.settings) DB.settings={};
+  DB.settings.envelopeShow={...(DB.settings.envelopeShow||{}), [cat]:on};
+  _refreshEnvelopes();
+}
+function resetEnvelopeShown(){
+  if(DB.settings) delete DB.settings.envelopeShow;
+  _refreshEnvelopes();
+  document.getElementById('envPicker')?.remove();
+}
+// Info line only: these charges are already counted inside their category envelopes
+function _subsEnvelopeNote(month){
+  const total=DB.transactions.filter(x=>x.type==='💸 Expense' && x.category!=='💰 Savings' && (x.subId||x.tags==='subscription')
+    && (!month||x.month===month) && (activeYear==='all'||MONTHS.includes(x.month))).reduce((a,x)=>a+(+x.amount||0),0);
+  return `<div style="grid-column:1/-1;font-size:11px;color:var(--text3);font-family:'DM Mono',monospace">🔄 Subscriptions: <b>${fmtC(total)}</b> (already included in the categories)</div>`;
+}
 
 function setActiveYear(y) {
   // Save current year before switching (unless already on 'all')
@@ -7163,20 +7213,22 @@ function renderDashboard(){
       const _cats = getCategoryTotals(viewMonthKey);
       const _budgets = getBudgetsForMonth(viewMonthKey);
       const _colors = ['var(--accent)','var(--accent2)','var(--accent3)','var(--accent4)','var(--surplus)','var(--warn)'];
-      _dashEnvEl.innerHTML = Object.entries(DEFAULT_BUDGETS).map(([cat, defVal], i) => {
+      _dashEnvEl.innerHTML = _envelopeEntries(_cats, _budgets).map(([cat, defVal], i) => {
         const budget = _budgets[cat] !== undefined ? _budgets[cat] : defVal;
         const spent = _cats[cat] || 0;
         const pctV = budget > 0 ? Math.min(1, spent/budget) : 0;
         const color = _colors[i % _colors.length];
-        const over = spent > budget;
+        const over = budget > 0 && spent > budget;
         return `<div class="envelope-tile" style="--e-color:${over?'var(--deficit)':color}">
           <div class="envelope-cat">${cat.replace(/^[^ ]+ /, '')}</div>
           <div class="envelope-amount" style="color:${over?'var(--deficit)':color}">${fmtC(spent)}</div>
           <div class="envelope-bar"><div class="envelope-fill" style="width:${pctV*100}%;background:${over?'var(--deficit)':color}"></div></div>
-          <div class="envelope-sub"><span>${fmtC(budget)}</span><span>${over?'⚠️ Over':'✓ '+((1-pctV)*100).toFixed(0)+'%'}</span></div>
+          <div class="envelope-sub"><span>${fmtC(budget)}</span><span>${budget<=0?'No budget':over?'⚠️ Over':'✓ '+((1-pctV)*100).toFixed(0)+'%'}</span></div>
         </div>`;
       }).join('')
+      + _subsEnvelopeNote(viewMonthKey)
       + `<div style="grid-column:1/-1;display:flex;justify-content:flex-end;margin-top:4px">
+          <button onclick="openEnvelopePicker('${viewMonthKey}')" style="padding:5px 14px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace;margin-right:8px">👁 Show / Hide</button>
           <button onclick="openBudgetEditor('${viewMonthKey}')" style="padding:5px 14px;background:rgba(var(--accent-rgb),0.1);border:1px solid rgba(var(--accent-rgb),0.25);color:var(--accent);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace">✏️ Edit ${monthLabel} Budget</button>
          </div>`;
     }
@@ -19537,24 +19589,25 @@ function renderEnvelopes(filterMonth, gridId) {
         ${hasCustom ? `<span style="font-size:9px;background:rgba(var(--accent-rgb),0.15);color:var(--accent);padding:1px 6px;border-radius:4px;font-family:'DM Mono',monospace">CUSTOM</span>` : ''}
         <span style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace">${budgetLabel}</span>
       </div>
+      <button onclick="openEnvelopePicker('${filterMonth||''}','${elId}')" style="padding:5px 14px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace;margin-right:8px;margin-left:auto">👁 Show / Hide</button>
       <button onclick="openBudgetEditor('${filterMonth||''}','${elId}')" style="padding:5px 14px;background:var(--accent);border:none;color:#000;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace">
         ✏️ Edit Budget
       </button>
     </div>
-    ` + Object.entries(DEFAULT_BUDGETS).map(([cat, defVal], i) => {
+    ` + _envelopeEntries(cats, budgets).map(([cat, defVal], i) => {
     const monthlyBudget = budgets[cat] !== undefined ? budgets[cat] : defVal;
     const budget = monthlyBudget * budgetScale;
     const spent = cats[cat]||0;
     const pctV = budget>0?Math.min(1,spent/budget):0;
     const color = colors[i%colors.length];
-    const over = spent>budget;
+    const over = budget>0 && spent>budget;
     return `<div class="envelope-tile" style="--e-color:${over?'var(--deficit)':color}">
       <div class="envelope-cat">${cat}</div>
       <div class="envelope-amount" style="color:${over?'var(--deficit)':color}">${fmtC(spent)}</div>
       <div class="envelope-bar"><div class="envelope-fill" style="width:${pctV*100}%;background:${over?'var(--deficit)':color}"></div></div>
-      <div class="envelope-sub"><span>Budget: ${fmtC(budget)}${budgetSuffix}</span><span>${over?'⚠️ Over':'✓ '+((1-pctV)*100).toFixed(0)+'% left'}</span></div>
+      <div class="envelope-sub"><span>Budget: ${fmtC(budget)}${budgetSuffix}</span><span>${budget<=0?'No budget':over?'⚠️ Over':'✓ '+((1-pctV)*100).toFixed(0)+'% left'}</span></div>
     </div>`;
-  }).join('');
+  }).join('') + _subsEnvelopeNote(filterMonth);
 }
 
 // ─── AMOUNT EXPRESSION EVALUATOR ────────────────────────────────────────────
@@ -20356,13 +20409,19 @@ function deleteIncomeEntry(id) {
 // ── Get reconciliation for an income entry ───────────────────────────────
 function getIEReconciliation(entry) {
   if (!entry) return { status: '⏳ Pending', actual: 0, balance: 0, full: false, partial: false };
-  const linked = (DB.transactions || []).filter(t => t.incomeEntryId === entry.id);
+  // Linked payments can sit in another year, so look beyond the year on screen
+  const others = activeYear === 'all' ? [] : Object.entries((_mirror && _mirror.years) || {})
+    .filter(([y]) => +y !== +activeYear).flatMap(([, yd]) => yd.transactions || []);
+  const seen = new Set();
+  const linked = [...(DB.transactions || []), ...others]
+    .filter(t => t.incomeEntryId === entry.id && !seen.has(t.id) && seen.add(t.id));
   const actual = linked.reduce((a, t) => a + (+t.amount || 0), 0);
   const declared = +entry.amount || 0;
   const balance = Math.max(0, declared - actual);
   const full = actual >= declared && declared > 0;
   const partial = actual > 0 && actual < declared;
-  let status = entry.status;
+  // A saved "Partially Received" with no linked payment is left over: treat it as pending
+  let status = entry.status === '⚡ Partially Received' ? '⏳ Pending' : entry.status;
   if (full) status = '✅ Fully Received';
   else if (partial) status = '⚡ Partially Received';
   return { status, actual, balance, full, partial };
@@ -20444,6 +20503,7 @@ function renderIncomeEntries() {
     const src = e.sourceId ? sources.find(s => s.id === e.sourceId) : null;
     const srcLabel = src ? `<span style="font-size:10px;color:var(--accent2);font-family:'DM Mono',monospace">${src.company || src.name || '?'}</span>` : `<span style="color:var(--text3);font-size:10px">Manual</span>`;
     const rec = getIEReconciliation(e);
+    const shownStatus = rec.status || '⏳ Pending';
     const isLate = e.paidMonth && e.paidMonth !== e.month;
 
     // Reconciliation cell
@@ -20454,8 +20514,8 @@ function renderIncomeEntries() {
       recCell = `<span class="tag" style="background:rgba(var(--accent3-rgb),0.15);color:var(--accent3);font-weight:700">⚡ Partially Received</span>
         <div style="font-size:9px;color:var(--warn);margin-top:2px;font-family:'DM Mono',monospace">${fmt(rec.actual)} / ${fmt(e.amount)} MAD</div>`;
     } else {
-      const sc = e.status.includes('Received') ? 'tag-paid' : e.status.includes('Pending') ? 'tag-pending' : 'tag-coming';
-      recCell = `<span class="tag ${sc}">${e.status}</span>`;
+      const sc = shownStatus.includes('Received') ? 'tag-paid' : shownStatus.includes('Pending') ? 'tag-pending' : 'tag-coming';
+      recCell = `<span class="tag ${sc}">${shownStatus}</span>`;
     }
 
     // Balance due cell
