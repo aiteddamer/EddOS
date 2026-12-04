@@ -1130,6 +1130,15 @@ td { transition: background 0.1s; }
 .hcal-day.sick-est { background: repeating-linear-gradient(135deg, rgba(251,146,60,0.12) 0 4px, rgba(251,146,60,0.02) 4px 8px); border: 1.5px dashed rgba(251,146,60,0.65); color: var(--warn); }
 .hcal-day.leave-est .hcal-day-dot { background: var(--accent2); opacity: 0.55; }
 .hcal-day.sick-est .hcal-day-dot { background: var(--warn); opacity: 0.55; }
+.lp-card { cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .1s; position: relative; }
+.lp-card:hover { transform: translateY(-1px); }
+.lp-card.selected { border-color: var(--surplus) !important; box-shadow: 0 0 0 2px rgba(52,199,89,0.25); background: rgba(52,199,89,0.06) !important; }
+.lp-card .lp-sel-badge { display: none; position: absolute; top: 8px; right: 10px; font-size: 10px; font-weight: 700; color: var(--surplus); font-family: 'DM Mono', monospace; }
+.lp-card.selected .lp-sel-badge { display: block; }
+.lp-sync-line { font-size: 11px; padding: 8px 10px; border-radius: 8px; background: rgba(var(--accent-rgb),0.08); border: 1px solid rgba(var(--accent-rgb),0.25); color: var(--text2); font-family: 'DM Mono', monospace; margin-bottom: 10px; line-height: 1.5; }
+.lp-sync-line.synced { background: rgba(52,199,89,0.1); border-color: rgba(52,199,89,0.45); }
+@keyframes lpFlash { 0% { box-shadow: 0 0 0 0 rgba(52,199,89,0.7); } 100% { box-shadow: 0 0 0 8px rgba(52,199,89,0); } }
+.lp-flash { animation: lpFlash .8s ease-out 2; border-color: var(--surplus) !important; }
 .leave-confirm-panel { margin-top: 12px; padding: 10px 12px; background: rgba(var(--accent2-rgb),0.06); border: 1px dashed rgba(var(--accent2-rgb),0.4); border-radius: 8px; }
 .leave-confirm-title { font-size: 10px; font-weight: 700; color: var(--accent2); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; font-family: 'DM Mono', monospace; }
 .leave-confirm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12px; }
@@ -4642,6 +4651,7 @@ window._fbHandleEmailSubmit = function() {
 <div class="form-label" style="margin-bottom:8px">Quick Presets</div>
 <div id="leavePresets" style="display:flex;gap:6px;flex-wrap:wrap"></div>
 </div>
+<div id="leavePlanner" style="display:none;margin-bottom:14px;padding:12px 14px;border:1px solid rgba(var(--accent-rgb),0.3);border-radius:10px;background:var(--surface)"></div>
 <div class="form-grid">
 <div class="form-group">
 <label class="form-label">Start Date</label>
@@ -6091,16 +6101,39 @@ function lpBasisChanged(){
   const hz = document.getElementById('lp_horizon'); if (hz) hz.style.display = b === 'month' ? 'none' : '';
   ensureLeavePlanner();
 }
+function _smartPlannerPresetBtn(){
+  return `<button id="lpPresetBtn" onclick="toggleLeavePlanner()" style="padding:5px 12px;background:rgba(var(--accent2-rgb),0.12);border:1px solid rgba(var(--accent2-rgb),0.5);color:var(--accent2);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace">✨ Smart Planner</button>`;
+}
+function _lpReset(){
+  const el = document.getElementById('leavePlanner'); if (el) el.style.display = 'none';
+  const out = document.getElementById('lpResults'); if (out) out.innerHTML = '';
+  window._lpRes = [];
+  const sl = document.getElementById('lpSyncLine'); if (sl) { sl.textContent = ''; sl.classList.remove('synced'); }
+}
+function toggleLeavePlanner(){
+  const el = document.getElementById('leavePlanner'); if (!el) return;
+  const btn = document.getElementById('lpPresetBtn');
+  if (el.style.display !== 'none') { el.style.display = 'none'; if (btn) btn.style.background = 'rgba(var(--accent2-rgb),0.12)'; return; }
+  ensureLeavePlanner();
+  el.style.display = 'block';
+  if (btn) btn.style.background = 'rgba(var(--accent2-rgb),0.28)';
+  // Suggest straight away from the current balance; the user can still type a number of days and press Suggest
+  try { lpSuggest('balance'); } catch(e) { console.warn('planner', e); }
+  try { lpSyncSelection(); } catch(e) {}
+}
 function ensureLeavePlanner(){
-  let el = document.getElementById('leavePlanner');
-  if (!el) {
-    const anchor = document.getElementById('leaveStats');
-    if (!anchor) return;
+  const el = document.getElementById('leavePlanner');
+  if (!el) return;
+  if (!el.dataset.built) {
+    el.dataset.built = '1';
     const nm = new Date(); nm.setMonth(nm.getMonth()+1);
     const defMonth = nm.getFullYear() + '-' + String(nm.getMonth()+1).padStart(2,'0');
-    el = document.createElement('div'); el.id = 'leavePlanner'; el.className = 'settings-card'; el.style.marginBottom = '16px';
-    el.innerHTML = `<div class="settings-title">✨ Smart Leave Planner</div>
-      <div style="font-size:11px;color:var(--text3);margin-bottom:12px;font-family:'DM Mono',monospace">Finds the periods with the most days off for the fewest leave days. Free days = weekends + national holidays + Islamic holidays (estimated dates included and flagged 🕌~).</div>
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <div class="settings-title" style="margin:0">✨ Smart Leave Planner</div>
+        <button onclick="toggleLeavePlanner()" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px" title="Hide">✕</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:10px;font-family:'DM Mono',monospace">Finds the periods with the most days off for the fewest leave days. Pick a suggestion and its dates are filled into Start / End Date below (and stay in sync if you change them).</div>
+      <div class="lp-sync-line" id="lpSyncLine"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
         <select class="form-input" id="lp_basis" onchange="lpBasisChanged()" style="width:auto">
           <option value="current">Current balance only</option>
@@ -6116,7 +6149,6 @@ function ensureLeavePlanner(){
         <button class="btn-sm" id="lp_balbtn" onclick="lpSuggest('balance')">Use my balance</button>
       </div>
       <div id="lpResults"></div>`;
-    anchor.parentNode.insertBefore(el, anchor.nextSibling);
   }
   try {
     const pos = getLeaveContextPos(new Date().getFullYear());
@@ -6337,7 +6369,8 @@ function _lpCards(res, av){
         : `⚠️ You'd be short by ${(-r.after).toFixed(1)}d (balance ${r.after.toFixed(1)}d at the end). ${r.affordFrom ? 'You\'ll have enough from <b>' + _lsNice(_lsParse(r.affordFrom), true) + '</b>.' : 'Not affordable within 3 years.'}`;
       const bridge = r.bridged.length ? `<div style="font-size:11px;margin-top:6px;color:var(--accent2)">🌉 Bridge: ${r.bridged.map(d => _lsNice(_lsParse(d))).join(' + ')} added (+${_lsR2(r.cost - r.baseCost)}d) so you don't go back for a single working day next to a holiday or weekend.</div>` : '';
       const est = r.estCount > 0 ? `<div style="font-size:11px;margin-top:6px;color:var(--accent3)">🕌~ ${r.estCount} estimated Islamic holiday${r.estCount>1?'s':''} counted as free. Dates can move by a day. If not confirmed, this leave costs ${r.strictCost}d instead of ${r.cost}d.</div>` : '';
-      return `<div style="border:1px solid ${i===0?'var(--accent)':'var(--border)'};border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--surface2)">
+      return `<div class="lp-card" data-lp-i="${i}" onclick="lpSelect(${i})" style="border:1px solid ${i===0?'var(--accent)':'var(--border)'};border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--surface2)">
+        <span class="lp-sel-badge">✓ dates applied</span>
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
           <div style="font-weight:700;font-size:13px">${i===0?'⭐ ':''}${_lsNice(rs)} → ${_lsNice(re, true)}</div>
           <div style="font-family:'DM Mono',monospace;font-size:11px;color:var(--accent2);font-weight:700">${r.total} days off for ${r.cost} leave day${r.cost!==1?'s':''}</div>
@@ -6345,10 +6378,11 @@ function _lpCards(res, av){
         <div style="font-size:11px;color:var(--text2);margin-top:6px">📝 Take leave ${_lsNice(ls)} → ${_lsNice(le)} (${r.cost}d) · you save <b>${saved}</b> day${saved!==1?'s':''}</div>
         <div style="font-size:11px;color:var(--text2);margin-top:4px">🛋️ Free: ${r.weekend} weekend day${r.weekend!==1?'s':''}${r.hols.length?' + 🎉 '+holTxt:''}</div>${bridge}${est}
         <div style="font-size:11px;margin-top:6px;color:${ok?'var(--surplus)':'var(--deficit)'}">${bal}</div>
-        <button class="btn-sm" style="margin-top:8px" onclick="lpLog(${i})">➕ Log this leave</button></div>`;
+        <button class="btn-sm" style="margin-top:8px" onclick="event.stopPropagation();lpSelect(${i})">📅 Use these dates</button></div>`;
     }).join('');
 }
-function lpSuggest(mode){
+function lpSuggest(mode){ try { _lpSuggestCore(mode); } finally { try { lpSyncSelection(); } catch(e) {} } }
+function _lpSuggestCore(mode){
   const out = document.getElementById('lpResults'); if (!out) return;
   const note = (t, col) => `<div style="font-size:12px;padding:10px 12px;border-radius:8px;background:var(--surface2);color:${col||'var(--text2)'}">${t}</div>`;
   const pos = getLeaveContextPos(new Date().getFullYear());
@@ -6392,13 +6426,46 @@ function lpSuggest(mode){
   out.innerHTML = summary + monthsLine + `<div style="font-size:11px;color:var(--text3);margin-bottom:8px;font-family:'DM Mono',monospace">Top pick${res.length>1?'s':''} for ${N} leave day${N!==1?'s':''} · one best plan per month${mode==='balance'?' (affordable first)':''}</div>` +
     _lpCards(res, av);
 }
-function lpLog(i){
+// Pick a suggestion → fill Start/End Date in the Log Leave form (same dates the planner shows)
+function lpSelect(i){
   const r = (window._lpRes || [])[i]; if (!r) return;
-  openLeaveModal();
-  document.getElementById('leave_start_date').value = r.ls;
-  document.getElementById('leave_end_date').value = r.le;
-  document.getElementById('leave_note').value = 'Planned with Smart Planner';
-  previewLeaveDays();
+  const sEl = document.getElementById('leave_start_date'), eEl = document.getElementById('leave_end_date');
+  if (!sEl || !eEl) return;
+  sEl.value = r.ls;
+  eEl.value = r.le;
+  const note = document.getElementById('leave_note');
+  if (note && (!note.value || note.value === 'Planned with Smart Planner')) note.value = 'Planned with Smart Planner';
+  const typ = document.getElementById('leave_type');
+  if (typ && typ.value === 'Sick Day') typ.value = 'Annual Leave';
+  previewLeaveDays();           // refreshes preview + highlights the matching card
+  lpSyncSelection(i);
+  [sEl, eEl].forEach(el => { el.classList.remove('lp-flash'); void el.offsetWidth; el.classList.add('lp-flash'); setTimeout(() => el.classList.remove('lp-flash'), 1800); });
+  toast('Dates synced from Smart Planner ✓');
+}
+// Keep the planner panel and the date fields in agreement (both directions)
+function lpSyncSelection(forceIdx){
+  const sEl = document.getElementById('leave_start_date'), eEl = document.getElementById('leave_end_date');
+  if (!sEl || !eEl) return;
+  const a = sEl.value, b = eEl.value;
+  const res = window._lpRes || [];
+  let sel = -1;
+  if (typeof forceIdx === 'number' && res[forceIdx] && res[forceIdx].ls === a && res[forceIdx].le === b) sel = forceIdx;
+  else sel = res.findIndex(r => r.ls === a && r.le === b);
+  document.querySelectorAll('#lpResults .lp-card').forEach(c => c.classList.toggle('selected', +c.dataset.lpI === sel));
+  const line = document.getElementById('lpSyncLine'); if (!line) return;
+  if (!a || !b || isNaN(new Date(a)) || isNaN(new Date(b))) { line.textContent = ''; line.classList.remove('synced'); return; }
+  let days = '';
+  try { days = calcLeaveCostWeighted(a, b, getPolicyWeights(getActiveCareerPos())); } catch(e) {}
+  const nice = x => { try { return _lsNice(_lsParse(x), true); } catch(e) { return x; } };
+  let txt = `📅 Dates in the form: <b>${nice(a)} → ${nice(b)}</b>${days !== '' ? ` · <b>${days}</b> leave day${days!==1?'s':''}` : ''}`;
+  if (sel >= 0) {
+    txt += ` · ✅ matches suggestion #${sel+1}`;
+    if (days !== '' && +days !== +res[sel].cost) txt += `<br><span style="color:var(--accent3)">Planner counts ${res[sel].cost}d, the form counts ${days}d. They differ when an estimated Islamic holiday is treated as free by the planner.</span>`;
+  } else if (res.length) {
+    txt += ` · ✏️ custom dates (not one of the suggestions)`;
+  }
+  line.innerHTML = txt;
+  line.classList.toggle('synced', sel >= 0);
 }
 try { if (!window._leaveNoticeTimer) window._leaveNoticeTimer = setInterval(() => { try { updateLeaveNotifications(); } catch(e){} }, 300000); } catch(e){}
 // (LEAVE-ENGINE-END)
@@ -11766,6 +11833,7 @@ function openLeaveModal(){
   document.getElementById('leave_note').value = '';
   const _lsSel = document.getElementById('leave_status'); if (_lsSel) _lsSel.value = 'auto';
   document.getElementById('leaveDayPreview').style.display = 'none';
+  _lpReset();
   // Render quick presets — next few weeks
   const presets = [];
   const now = new Date();
@@ -11777,7 +11845,7 @@ function openLeaveModal(){
   presets.push({ label: 'Today (1d)', s: today, e: today });
   const tmr = new Date(now); tmr.setDate(now.getDate()+1);
   presets.push({ label: 'Tomorrow', s: tmr.toISOString().split('T')[0], e: tmr.toISOString().split('T')[0] });
-  document.getElementById('leavePresets').innerHTML = presets.map(p=>
+  document.getElementById('leavePresets').innerHTML = _smartPlannerPresetBtn() + presets.map(p=>
     `<button onclick="applyLeavePreset('${p.s}','${p.e}')" style="padding:5px 12px;background:var(--surface2);border:1px solid var(--border2);color:var(--text2);border-radius:6px;cursor:pointer;font-size:11px;font-family:'DM Mono',monospace;transition:all 0.12s" onmouseover="this.style.borderColor='var(--accent)';this.style.color='var(--accent)'" onmouseout="this.style.borderColor='var(--border2)';this.style.color='var(--text2)'">${p.label}</button>`
   ).join('');
   openModal('leaveEntryModal');
@@ -11793,7 +11861,8 @@ function openLeaveModalEdit(id) {
   document.getElementById('leave_type').value = entry.type || 'Annual Leave';
   document.getElementById('leave_note').value = entry.note || '';
   const _lsSel2 = document.getElementById('leave_status'); if (_lsSel2) _lsSel2.value = entry.status || 'auto';
-  document.getElementById('leavePresets').innerHTML = '';
+  document.getElementById('leavePresets').innerHTML = _smartPlannerPresetBtn();
+  _lpReset();
   previewLeaveDays();
   openModal('leaveEntryModal');
 }
@@ -12456,6 +12525,7 @@ function previewLeaveDays() {
   const activePos = getActiveCareerPos();
   const weights = getPolicyWeights(activePos);
   const days = calcLeaveCostWeighted(startStr, endStr, weights);
+  try { lpSyncSelection(); } catch(e) {}
   const preview = document.getElementById('leaveDayPreview');
   preview.style.display = 'block';
   document.getElementById('leavePreviewDays').textContent = days + ' day' + (days!==1?'s':'');
