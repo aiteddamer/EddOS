@@ -4004,9 +4004,9 @@ window._fbHandleEmailSubmit = function() {
 <div id="tx_goal_hint" style="font-size:10px;color:var(--text3);margin-top:4px">The amount is added to the chosen goal's saved total automatically (and removed again if you delete or edit this entry).</div>
 <div id="tx_newgoal_box" style="display:none;margin-top:8px;padding:12px;border:1px solid var(--border2);border-radius:8px;background:var(--surface2)">
 <div class="form-grid">
-<div class="form-group full"><label class="form-label" id="tx_ng_name_label">New goal name</label><input class="form-input" id="tx_ng_name" placeholder="e.g. Japan trip"/></div>
+<div class="form-group full"><label class="form-label" id="tx_ng_name_label">New goal name</label><input class="form-input" id="tx_ng_name" oninput="txAutoFill()" placeholder="e.g. Japan trip"/></div>
 <div class="form-group"><label class="form-label" id="tx_ng_target_label">Target (MAD)</label><input class="form-input" id="tx_ng_target" min="0" type="number"/></div>
-<div class="form-group" id="tx_ng_cat_wrap"><label class="form-label">Category</label><select class="form-input" id="tx_ng_cat"></select></div>
+<div class="form-group" id="tx_ng_cat_wrap"><label class="form-label">Category</label><select class="form-input" id="tx_ng_cat" onchange="txNewCatChanged()"></select></div>
 <div class="form-group"><label class="form-label">Due date (optional)</label><input class="form-input" id="tx_ng_due" type="date"/></div>
 </div>
 </div>
@@ -13146,27 +13146,51 @@ function populateTxGoalDropdown(selectedId){
   };
   sel.innerHTML = opt('','💰 General savings (no goal)')
     + goals.map(g=>opt(g.id,lbl(g))).join('')
-    + opt('__new__','➕ New goal from this saving…')
-    + opt('__newcert__','🎓 New certificate goal from this saving…');
+    + opt('__new__','➕ New goal from this saving…');
   sel.value = [...sel.options].some(o=>o.value===keep) ? keep : '';
   const cs=document.getElementById('tx_ng_cat');
-  if(cs){ const cv=cs.value; cs.innerHTML=[..._OPT_DEFAULTS.goal_cat,..._customOpts('goal_cat')].filter(c=>c!=='📚 Education').map(c=>opt(c,c)).join(''); if(cv) cs.value=cv; }
+  if(cs){ const cv=cs.value; cs.innerHTML=[..._OPT_DEFAULTS.goal_cat,..._customOpts('goal_cat')].map(c=>opt(c,c)).join(''); if(cv) cs.value=cv; }
   txGoalChanged();
 }
 function txGoalChanged(){
   const v=document.getElementById('tx_goal_id').value;
   const box=document.getElementById('tx_newgoal_box');
-  const isNew=(v==='__new__'||v==='__newcert__'), isCert=v==='__newcert__';
+  const isNew=(v==='__new__');
   box.style.display=isNew?'':'none';
   if(isNew){
-    document.getElementById('tx_ng_name_label').textContent=isCert?'Certificate name':'New goal name';
-    document.getElementById('tx_ng_name').placeholder=isCert?'e.g. CCNP Enterprise':'e.g. Japan trip';
-    document.getElementById('tx_ng_target_label').textContent=isCert?'Certificate price (MAD) *':'Target (MAD)';
-    document.getElementById('tx_ng_cat_wrap').style.display=isCert?'none':'';
-    const n=document.getElementById('tx_ng_name'); if(!n.value) n.value=document.getElementById('tx_desc').value||'';
+    txNewCatChanged();
+    const n=document.getElementById('tx_ng_name'), dv=document.getElementById('tx_desc').value||'';
+    if(!n.value && dv!==_txAutoDesc) n.value=dv;
   }
+  txAutoFill();
+}
+// Auto-fill Description + Tags from the chosen goal. Only overwrites a field when it is
+// empty or still holds the previous auto-filled text, so anything you typed is kept.
+let _txAutoDesc='', _txAutoTags='';
+function txAutoFill(){
+  const d=document.getElementById('tx_desc'), t=document.getElementById('tx_tags');
+  if(!d||!t) return;
+  const v=document.getElementById('tx_goal_id').value;
+  let name='', isCert=false;
+  if(v==='__new__'){ name=document.getElementById('tx_ng_name').value.trim(); isCert=document.getElementById('tx_ng_cat').value==='📚 Education'; }
+  else if(v){ const g=(DB.goals||[]).find(x=>x.id===+v); if(g){ name=g.name||''; isCert=+g.certCost>0; } }
+  const slug=name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
+  const newDesc=name?('Goal: '+name):'';
+  const newTags=name?['savings-goal',...(isCert?['certification']:[]),slug].filter(Boolean).join(', '):'';
+  if(d.value===''||d.value===_txAutoDesc) d.value=newDesc;
+  if(t.value===''||t.value===_txAutoTags) t.value=newTags;
+  _txAutoDesc=newDesc; _txAutoTags=newTags;
+}
+// Category = 📚 Education turns the new goal into a certificate goal (price → ledger when completed)
+function txNewCatChanged(){
+  const isCert=document.getElementById('tx_ng_cat').value==='📚 Education';
+  document.getElementById('tx_ng_name_label').textContent=isCert?'Certificate / course name':'New goal name';
+  document.getElementById('tx_ng_name').placeholder=isCert?'e.g. CCNP Enterprise':'e.g. Japan trip';
+  document.getElementById('tx_ng_target_label').textContent=isCert?'Certificate price (MAD) *':'Target (MAD)';
+  txAutoFill();
 }
 function resetTxGoalLink(){
+  _txAutoDesc=''; _txAutoTags='';
   ['tx_ng_name','tx_ng_target','tx_ng_due'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
   const sel=document.getElementById('tx_goal_id'); if(sel) sel.value='';
   const box=document.getElementById('tx_newgoal_box'); if(box) box.style.display='none';
@@ -13174,9 +13198,9 @@ function resetTxGoalLink(){
 function _validateTxGoalLink(){
   if(!_txIsSavingsForm()) return true;
   const v=document.getElementById('tx_goal_id').value;
-  if(v!=='__new__' && v!=='__newcert__') return true;
+  if(v!=='__new__') return true;
   if(!document.getElementById('tx_ng_name').value.trim()){ toast('⚠️ Give the new goal a name'); document.getElementById('tx_ng_name').focus(); return false; }
-  if(v==='__newcert__' && !(+document.getElementById('tx_ng_target').value>0)){ toast('⚠️ Enter the certificate price'); document.getElementById('tx_ng_target').focus(); return false; }
+  if(document.getElementById('tx_ng_cat').value==='📚 Education' && !(+document.getElementById('tx_ng_target').value>0)){ toast('⚠️ Enter the certificate price'); document.getElementById('tx_ng_target').focus(); return false; }
   return true;
 }
 // Returns the goal id to link (creating a new goal when asked), or null.
@@ -13184,12 +13208,12 @@ function _resolveTxGoalLink(date){
   if(!_txIsSavingsForm()) return null;
   const v=document.getElementById('tx_goal_id').value;
   if(!v) return null;
-  if(v==='__new__' || v==='__newcert__'){
-    const isCert=v==='__newcert__';
+  if(v==='__new__'){
+    const isCert=document.getElementById('tx_ng_cat').value==='📚 Education';
     const target=+document.getElementById('tx_ng_target').value||0;
     const g={ id:Date.now()+Math.floor(Math.random()*1000),
       name:document.getElementById('tx_ng_name').value.trim(),
-      cat:isCert?'📚 Education':(document.getElementById('tx_ng_cat').value||'💰 Financial'),
+      cat:document.getElementById('tx_ng_cat').value||'💰 Financial',
       status:'🔄 In Progress', target, saved:0, progressPct:0, start:date,
       due:document.getElementById('tx_ng_due').value||'', achievedDate:'',
       certCost:isCert?target:0, extra:isCert?{kind:'Certification'}:{},
