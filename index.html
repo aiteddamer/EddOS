@@ -1981,6 +1981,22 @@ input, textarea, .kpi-value, td { -webkit-user-select: text; user-select: text; 
   .content { padding-bottom: calc(80px + env(safe-area-inset-bottom)) !important; }
 }
 
+/* ── Calendar events (special / purchase / goal / certification) ── */
+.hcal-day.has-ev{cursor:pointer}
+.hcal-ev{position:absolute;top:1px;right:2px;font-size:9px;line-height:1;display:flex;gap:1px}
+.hcal-ev-ring{box-shadow:inset 0 0 0 1.5px var(--accent3)}
+.cal-ev-list{margin-top:12px;display:flex;flex-direction:column;gap:6px}
+.cal-ev-row{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;font-size:12px}
+.cal-ev-row .ce-date{font-family:'DM Mono',monospace;font-size:10px;color:var(--text3);min-width:46px}
+.cal-ev-row .ce-title{flex:1;font-weight:600;color:var(--text)}
+.cal-ev-row .ce-src{font-size:9px;font-family:'DM Mono',monospace;color:var(--text3);text-transform:uppercase;letter-spacing:1px}
+.cal-ev-row button{background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:2px 6px}
+.cal-ev-row button:hover{color:var(--deficit)}
+.cal-ev-add{margin-left:8px;padding:5px 12px;background:rgba(var(--accent-rgb),0.1);border:1px solid rgba(var(--accent-rgb),0.3);color:var(--accent);border-radius:6px;cursor:pointer;font-size:11px;font-family:'DM Mono',monospace}
+.cal-type-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.cal-type-tab{padding:10px 6px;text-align:center;border:1px solid var(--border2);background:var(--surface2);color:var(--text2);border-radius:8px;cursor:pointer;font-size:11px;font-weight:600}
+.cal-type-tab .ti{display:block;font-size:18px;margin-bottom:2px}
+.cal-type-tab.on{border-color:var(--accent);background:rgba(var(--accent-rgb),0.1);color:var(--accent)}
 </style>
 <style>
   /* ── RESPONSIVE OVERRIDES v2 ── */
@@ -3060,6 +3076,7 @@ window._fbHandleEmailSubmit = function() {
 <div class="sep"></div>
 <div class="effdays-badge" id="dashCalEffDays">18 Effective Days</div>
 <button onclick="typeof showPage==='function'&amp;&amp;showPage('leave')" style="margin-left:8px;padding:5px 12px;background:rgba(192,132,252,0.1);border:1px solid rgba(192,132,252,0.3);color:var(--accent4);border-radius:6px;cursor:pointer;font-size:11px;font-family:'DM Mono',monospace">🗓 Manage Holidays →</button>
+<button class="cal-ev-add" onclick="openCalEventModal()">➕ Event</button>
 </div>
 <div id="islamicPendingBanner"></div>
 <div class="hcal-month-nav">
@@ -3078,6 +3095,8 @@ window._fbHandleEmailSubmit = function() {
 <span style="display:flex;align-items:center;gap:4px;color:var(--warn)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(251,146,60,0.12);border:1px solid rgba(251,146,60,0.35);display:inline-block"></span>Sick Day</span>
 <span style="display:flex;align-items:center;gap:4px;color:var(--accent2)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(var(--accent2-rgb),0.06);border:1.5px dashed rgba(var(--accent2-rgb),0.6);display:inline-block"></span>Leave (estimated)</span>
 </div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:10px;font-family:'DM Mono',monospace;color:var(--text2)"><span>⭐ Special event</span><span>🛒 Wishlist purchased</span><span>🏆 Goal achieved</span><span>🎓 Certification</span></div>
+<div class="cal-ev-list" id="calEventList"></div>
 <div id="dashLeaveConfirm"></div>
 </div>
 <div class="table-card">
@@ -4036,6 +4055,8 @@ window._fbHandleEmailSubmit = function() {
 <div class="form-group"><label class="form-label">Saved/Done (MAD)</label><input class="form-input" id="goal_saved" oninput="goalUpdateProgress();goalUpdateSavingsPreview()" type="number"/></div>
 <div class="form-group"><label class="form-label">Start Date</label><input class="form-input" id="goal_start" type="date"/></div>
 <div class="form-group"><label class="form-label">Due Date 🗓</label><input class="form-input" id="goal_due" onchange="goalUpdateSavingsPreview()" type="date"/></div>
+<div class="form-group full"><label class="form-label">🎓 Certificate / Exam Price (MAD) <span style="font-size:9px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0">— optional, for non-money goals like CCNP. Logged to the ledger (📚 Education) when the goal is Achieved</span></label><input class="form-input" id="goal_certcost" min="0" placeholder="e.g. 3500" type="number"/></div>
+<div class="form-group"><label class="form-label">Achieved Date 🏆 <span style="font-size:9px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0">— shows on Work Calendar</span></label><input class="form-input" id="goal_achieved" type="date"/></div>
 <div class="form-group"><label class="form-label">Priority</label>
 <select class="form-input" id="goal_priority"><option>🔴 High</option><option>🟡 Medium</option><option>🟢 Low</option></select>
 </div>
@@ -4619,7 +4640,7 @@ window._fbHandleEmailSubmit = function() {
 <div class="form-grid">
 <div class="form-group full"><label class="form-label">Title</label><input class="form-input" id="learn_title"/></div>
 <div class="form-group"><label class="form-label">Type</label>
-<select class="form-input" id="learn_type"><option>🎓 Course</option><option>📖 Book</option><option>🎙️ Podcast</option><option>📹 Video</option></select>
+<select class="form-input" id="learn_type"><option>🎓 Course</option><option>📖 Book</option><option>🎙️ Podcast</option><option>📹 Video</option><option>🏅 Certification</option></select>
 </div>
 <div class="form-group"><label class="form-label">Author / Platform</label><input class="form-input" id="learn_author"/></div>
 <div class="form-group"><label class="form-label">Category</label>
@@ -4629,6 +4650,7 @@ window._fbHandleEmailSubmit = function() {
 <select class="form-input" id="learn_status"><option>🔄 In Progress</option><option>✅ Completed</option><option>🚀 Not Started</option></select>
 </div>
 <div class="form-group"><label class="form-label">Start Date</label><input class="form-input" id="learn_start" type="date"/></div>
+<div class="form-group"><label class="form-label">Certificate Date 🎓</label><input class="form-input" id="learn_certdate" type="date"/></div>
 <div class="form-group"><label class="form-label">Rating /5</label><input class="form-input" id="learn_rating" max="5" min="0" type="number"/></div>
 <div class="form-group"><label class="form-label">Recommend?</label><select class="form-input" id="learn_rec"><option>Yes</option><option>No</option></select></div>
 <div class="form-group full"><label class="form-label">Key Takeaway</label><input class="form-input" id="learn_takeaway"/></div>
@@ -4638,6 +4660,37 @@ window._fbHandleEmailSubmit = function() {
 <div class="modal-footer">
 <button class="btn-cancel" onclick="closeModal('learningModal')">Cancel</button>
 <button class="btn-save" onclick="saveLearning()">Save</button>
+</div>
+</div>
+</div>
+<div class="modal-overlay" id="calEventModal">
+<div class="modal" style="max-width:520px">
+<div class="modal-header"><span>➕ Calendar Event</span><button class="modal-close" onclick="closeModal('calEventModal')">✕</button></div>
+<div class="modal-body">
+<input id="ce_type" type="hidden" value="special"/>
+<div class="cal-type-tabs" id="ce_tabs" style="margin-bottom:16px">
+<div class="cal-type-tab on" data-t="special" onclick="calEvSetType('special')"><span class="ti">⭐</span>Special</div>
+<div class="cal-type-tab" data-t="wishlist" onclick="calEvSetType('wishlist')"><span class="ti">🛒</span>Purchased</div>
+<div class="cal-type-tab" data-t="goal" onclick="calEvSetType('goal')"><span class="ti">🏆</span>Goal done</div>
+<div class="cal-type-tab" data-t="cert" onclick="calEvSetType('cert')"><span class="ti">🎓</span>Certificate</div>
+</div>
+<div class="form-grid">
+<div class="form-group full" id="ce_pick_wrap" style="display:none"><label class="form-label" id="ce_pick_label">Pick existing</label><select class="form-input" id="ce_pick" onchange="calEvPickChanged()"></select></div>
+<div class="form-group full" id="ce_title_wrap"><label class="form-label" id="ce_title_label">Event title</label><input class="form-input" id="ce_title" placeholder="e.g. Anniversary, Moved to new flat"/></div>
+<div class="form-group"><label class="form-label" id="ce_date_label">Date</label><input class="form-input" id="ce_date" type="date"/></div>
+<div class="form-group" id="ce_amount_wrap" style="display:none"><label class="form-label" id="ce_amount_label">Price (MAD)</label><input class="form-input" id="ce_amount" min="0" type="number"/></div>
+<div class="form-group" id="ce_issuer_wrap" style="display:none"><label class="form-label">Issuer / Platform</label><input class="form-input" id="ce_issuer" placeholder="Cisco, CompTIA, AWS…"/></div>
+<div class="form-group" id="ce_expiry_wrap" style="display:none"><label class="form-label">Expires (optional)</label><input class="form-input" id="ce_expiry" type="date"/></div>
+<div class="form-group full" id="ce_sync_wrap">
+<label class="form-label">Sync to</label>
+<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text2)" id="ce_sync_opts"></div>
+</div>
+<div class="form-group full"><label class="form-label">Notes</label><input class="form-input" id="ce_notes" placeholder="Optional"/></div>
+</div>
+</div>
+<div class="modal-footer">
+<button class="btn-cancel" onclick="closeModal('calEventModal')">Cancel</button>
+<button class="btn-save" onclick="saveCalEvent()">Save Event</button>
 </div>
 </div>
 </div>
@@ -4768,6 +4821,7 @@ const DEFAULTS = {
   careerEvolutions: [],
   recurringTemplates: [],
   wishlist: [],
+  calendarEvents: [],
   settings: {
     dailyRate: 0,
     savingsTarget: 0, savingsAnnual: 0, savingsEmergency: 0, savingsInvestPct: 0, savingsOpening: 0,
@@ -4789,7 +4843,7 @@ const DEFAULTS = {
 // To persist: use "Export File" which downloads a new HTML with data embedded.
 
 const YEAR_KEYS = ['transactions','bonusEntries','bonusMonths','bonusTypes','leaveEntries','goals','assets','loans','learning','habits','habitLog','monthBudgets','deletedIncomeIds','savingsSettings','incomeEntries'];
-const CONFIG_KEYS = ['incomeSources','friends','settings','careerPositions','careerEvolutions','subscriptions','recurringTemplates','wishlist','balanceConfig','moneyTransfers'];
+const CONFIG_KEYS = ['incomeSources','friends','settings','careerPositions','careerEvolutions','subscriptions','recurringTemplates','wishlist','balanceConfig','moneyTransfers','calendarEvents'];
 
 // FILE_DATA is injected by export — empty on fresh file
 // Format: { userName, userEmoji, userPin, years: { "2026": {...yearKeys} }, config: {...configKeys} }
@@ -5027,6 +5081,7 @@ function loadDB() {
   if (!DB.incomeEntries) DB.incomeEntries = [];
   if (!DB.recurringTemplates) DB.recurringTemplates = [];
   if (!DB.wishlist) DB.wishlist = [];
+  if (!DB.calendarEvents) DB.calendarEvents = [];
   if (!DB.balanceConfig) DB.balanceConfig = { enabled: false, anchorDate: null };
   if (!DB.moneyTransfers) DB.moneyTransfers = [];
   if (DB.incomeSources) DB.incomeSources.forEach(s => { if (!s.company) s.company = ''; if (!s.position) s.position = ''; });
@@ -10615,12 +10670,14 @@ function renderGoals(){
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div style="font-family:'Syne',sans-serif;font-size:20px;font-weight:800;color:var(--text);line-height:1.2">${g.name}</div>
         <div style="display:flex;gap:6px;flex-shrink:0;margin-left:16px;align-items:center">
+          ${(+g.certCost>0 && !(g.status||'').includes('Achieved')) ? `<button onclick="completeCertGoal(${g.id})" style="padding:6px 14px;background:rgba(52,199,89,0.12);border:1.5px solid rgba(52,199,89,0.4);color:var(--surplus);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600">✅ Complete</button>` : ''}
           <button onclick="openUpdateSavings(${g.id})" style="padding:6px 14px;background:rgba(59,107,255,0.08);border:1.5px solid rgba(59,107,255,0.35);color:var(--accent);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(59,107,255,0.15)'" onmouseout="this.style.background='rgba(59,107,255,0.08)'">💰 Update</button>
           <button onclick="editGoal(${g.id})" style="padding:6px 16px;background:var(--surface);border:1.5px solid var(--border2);color:var(--text2);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px">Edit</button>
           <button onclick="deleteGoal(${g.id})" style="padding:6px 14px;background:var(--surface);border:1.5px solid rgba(239,68,68,0.45);color:#ef4444;border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(239,68,68,0.07)'" onmouseout="this.style.background='var(--surface)'">Del</button>
         </div>
       </div>
 
+      ${+g.certCost>0 ? `<div style="margin-top:6px;font-size:11px;font-family:'DM Mono',monospace;color:var(--text3)">🎓 Certificate price: <b style="color:var(--text2)">${fmtC(+g.certCost)}</b>${g.certTxId ? ' · <span style="color:var(--surplus)">logged to ledger ✓</span>' : (g.status||'').includes('Achieved') ? '' : ' · logs to ledger when completed'}</div>` : ''}
       <!-- Category tag + deadline -->
       <div style="display:flex;align-items:center;margin-top:8px;flex-wrap:wrap;gap:4px">
         <span style="font-size:12px;font-weight:600;padding:3px 11px;border-radius:6px;background:var(--surface2);border:1px solid var(--border2);color:var(--text2);font-family:inherit">${g.cat||'—'}</span>
@@ -10665,6 +10722,8 @@ function editGoal(id){
   document.getElementById('goal_saved').value=g.saved||'';
   document.getElementById('goal_start').value=g.start||'';
   document.getElementById('goal_due').value=g.due||'';
+  document.getElementById('goal_achieved').value=g.achievedDate||'';
+  document.getElementById('goal_certcost').value=g.certCost||'';
   document.getElementById('goal_priority').value=g.priority||'';
   document.getElementById('goal_monthly_save').value=g.monthlySave||'';
   goalUpdateSavingsPreview();
@@ -11169,6 +11228,7 @@ function renderLearning(){
   document.getElementById('learningKpis').innerHTML = [
     ['Books Read',books,'📖','var(--accent2)'],
     ['Courses Done',courses,'🎓','var(--accent3)'],
+    ['Certifications',items.filter(i=>i.type==='🏅 Certification'||i.certDate).length,'🏅','var(--surplus)'],
     ['In Progress',inProg,'🔄','var(--accent)'],
     ['Avg Rating',avgR,'⭐','var(--warn)'],
   ].map(([l,v,i,c])=>`<div class="bonus-kpi-item"><div class="bonus-kpi-val" style="color:${c}">${v}</div><div class="bonus-kpi-label">${i} ${l}</div></div>`).join('');
@@ -11641,6 +11701,8 @@ function openGoalModal(){
   document.getElementById('goal_saved').value='';
   document.getElementById('goal_start').value='';
   document.getElementById('goal_due').value='';
+  document.getElementById('goal_achieved').value='';
+  document.getElementById('goal_certcost').value='';
   document.getElementById('goal_notes').value='';
   document.getElementById('goal_monthly_save').value='';
   document.getElementById('goal_savings_preview').style.display='none';
@@ -11766,15 +11828,20 @@ function saveGoal(){
     progressPct,
     start:      document.getElementById('goal_start').value,
     due:        document.getElementById('goal_due').value,
+    achievedDate: (function(){ const st=document.getElementById('goal_status').value; const v=document.getElementById('goal_achieved').value; return st.includes('Achieved') ? (v || _ceToday()) : ''; })(),
+    certCost:   +document.getElementById('goal_certcost').value || 0,
+    certTxId:   ((DB.goals.find(x=>x.id===id)||{}).certTxId) || undefined,
     priority:   document.getElementById('goal_priority').value,
     monthlySave: +document.getElementById('goal_monthly_save').value||0,
     notes:      document.getElementById('goal_notes').value,
     subtasks:   JSON.parse(JSON.stringify(_goalSubtasks)),
   };
+  const _certRes = _syncGoalCertLedger(g);
   if(id){ const idx=DB.goals.findIndex(x=>x.id===id); if(idx>=0) DB.goals[idx]=g; else DB.goals.push(g); }
   else DB.goals.push(g);
   _persistGoals();
-  saveDB(); closeModal('goalModal'); renderGoals(); toast('Goal saved ✓');
+  saveDB(); closeModal('goalModal'); renderGoals(); try{ renderDashCalendar(); }catch(e){}
+  toast(_certRes==='added' ? `Goal saved — ${fmtC(g.certCost)} logged to ledger ✓` : _certRes==='removed' ? 'Goal saved — certificate expense removed from ledger' : 'Goal saved ✓');
 }
 
 function openUpdateSavings(id) {
@@ -11830,23 +11897,24 @@ function updateSavingsPreview() {
 // and every other place that derives totals from DB.transactions.
 // Routes through the same _mirror year-bucket logic as saveTransaction() so it
 // lands in the correct year even while viewing 'all' years or a different year.
-function _addSavingsTransaction(amount, desc) {
+function _addSavingsTransaction(amount, desc, opts) {
+  opts = opts || {};
   amount = +amount || 0;
-  if (amount <= 0) return;
-  const today = new Date();
+  if (amount <= 0) return null;
+  const today = opts.date ? new Date(opts.date + 'T12:00:00') : new Date();
   const txYear = today.getFullYear();
-  const date = today.toISOString().slice(0, 10);
+  const date = opts.date || today.toISOString().slice(0, 10);
   const month = MO_NAMES[today.getMonth()] + ' ' + txYear;
   const t = {
     id: Date.now() + Math.floor(Math.random() * 1000),
     date, month,
     type: '💸 Expense',
-    category: '💰 Savings',
+    category: opts.category || '💰 Savings',
     amount: amount,
     desc: desc || 'Savings contribution',
-    method: '🏦 Transfer',
+    method: opts.method || '🏦 Transfer',
     recurring: 'No',
-    tags: 'savings-goal',
+    tags: opts.tags || 'savings-goal',
     friendTag: '',
     bonusEntryId: null,
   };
@@ -11869,6 +11937,57 @@ function _addSavingsTransaction(amount, desc) {
   } else {
     DB.transactions.push(t);
   }
+  return t.id;
+}
+
+// ── Certificate goals: price is logged to the ledger as a 📚 Education expense
+// when the goal is completed, and removed again if the goal is un-completed. ──
+function _findLedgerTx(id) {
+  let t = (DB.transactions || []).find(x => x.id === id);
+  if (t) return { t, list: DB.transactions };
+  const yrs = (_mirror && _mirror.years) || {};
+  for (const y of Object.keys(yrs)) {
+    const list = yrs[y].transactions || [];
+    t = list.find(x => x.id === id);
+    if (t) return { t, list };
+  }
+  return null;
+}
+function _removeLedgerTx(id) {
+  if (!id) return;
+  DB.transactions = (DB.transactions || []).filter(x => x.id !== id);
+  const yrs = (_mirror && _mirror.years) || {};
+  Object.keys(yrs).forEach(y => { if (yrs[y].transactions) yrs[y].transactions = yrs[y].transactions.filter(x => x.id !== id); });
+}
+// returns 'added' | 'updated' | 'removed' | null
+function _syncGoalCertLedger(g) {
+  const cost = +g.certCost || 0;
+  const done = (g.status || '').includes('Achieved');
+  const date = g.achievedDate || _ceToday();
+  const desc = 'Certification: ' + (g.name || 'Certificate');
+  if (done && cost > 0) {
+    if (g.certTxId) {
+      const f = _findLedgerTx(g.certTxId);
+      if (f) {
+        f.t.amount = cost; f.t.desc = desc; f.t.date = date;
+        f.t.month = MO_NAMES[+date.slice(5, 7) - 1] + ' ' + date.slice(0, 4);
+        return 'updated';
+      }
+    }
+    g.certTxId = _addSavingsTransaction(cost, desc, { category: '📚 Education', tags: 'certification', date, method: '💳 Card' });
+    return 'added';
+  }
+  if (g.certTxId) { _removeLedgerTx(g.certTxId); delete g.certTxId; return 'removed'; }
+  return null;
+}
+function completeCertGoal(id) {
+  const g = DB.goals.find(x => x.id === id);
+  if (!g) return;
+  g.status = '✅ Achieved'; g.achievedDate = _ceToday(); g.progressPct = 100;
+  const r = _syncGoalCertLedger(g);
+  _persistGoals(); saveDB(); renderGoals();
+  try { renderDashCalendar(); } catch (e) {}
+  toast(r === 'added' ? `🎓 Completed — ${fmtC(g.certCost)} logged to ledger ✓` : '🎓 Goal completed ✓');
 }
 
 function saveUpdateSavings() {
@@ -12721,6 +12840,8 @@ function renderDashCalendar() {
     });
   });
 
+  const _evByDate = {};
+  try { getCalendarEvents().forEach(e => { (_evByDate[e.date] = _evByDate[e.date] || []).push(e); }); } catch(e) { console.warn(e); }
   let html = dayNames.map(d=>`<div class="hcal-dayname">${d}</div>`).join('');
   for (let i=0; i<firstDow; i++) html += '<div class="hcal-day empty"></div>';
 
@@ -12741,12 +12862,16 @@ function renderDashCalendar() {
     } else if (w===0) { cls='weekend'; tip=dateStr; }
     else if (isLeave) { cls = isLeave==='estimated' ? 'leave-est' : 'leave-day'; tip = isLeave==='estimated' ? 'Congé — estimated (not confirmed)' : 'Congé ✓ confirmed'; }
     else if (isSick) { cls = isSick==='estimated' ? 'sick-est' : 'sick-day'; tip = isSick==='estimated' ? 'Sick Day — estimated (not confirmed)' : 'Sick Day ✓ confirmed'; }
-    html += `<div class="hcal-day ${cls}${isToday?' today-day':''}" title="${tip||dateStr}">
+    const _evs = _evByDate[dateStr] || [];
+    if (_evs.length) tip = (tip ? tip + ' · ' : '') + _evs.map(e => e.icon + ' ' + e.title).join(' · ');
+    html += `<div class="hcal-day ${cls}${isToday?' today-day':''}${_evs.length?' has-ev':''}" title="${(tip||dateStr).replace(/"/g,'&quot;')}" onclick="openCalEventModal('${dateStr}')">
       <div class="hcal-day-num">${day}</div>
+      ${_evs.length?`<div class="hcal-ev">${[...new Set(_evs.map(e=>e.icon))].join('')}</div>`:''}
       ${cls!=='normal'&&cls!=='weekend'?'<div class="hcal-day-dot"></div>':''}
     </div>`;
   }
   grid.innerHTML = html;
+  try { renderCalEventList(yr, mo); } catch(e) { console.warn(e); }
   try { renderLeaveConfirmPanel(); } catch(e) { console.warn(e); }
 
   // Update badge
@@ -12770,6 +12895,173 @@ function renderDashCalendar() {
       </div>
     </div>` : '';
   }
+}
+
+// ─── CALENDAR EVENTS (special events + auto-sync with Wishlist / Goals / Study) ───
+// Single source of truth: purchases live in DB.wishlist, achievements in DB.goals,
+// certificates in DB.learning. Only "special" events are stored in DB.calendarEvents.
+function _ceEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function _ceToday(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+
+function getCalendarEvents(){
+  const out = [];
+  (DB.calendarEvents||[]).forEach(e=>{
+    if(!e.date) return;
+    out.push({date:e.date, icon:e.icon||'⭐', title:e.title||'Event', src:'special', id:e.id, notes:e.notes||''});
+  });
+  (DB.wishlist||[]).forEach(w=>{
+    if(w.status==='purchased' && w.purchaseDate)
+      out.push({date:w.purchaseDate, icon:'🛒', title:'Bought: '+w.name, src:'wishlist', id:w.id, page:'wishlist'});
+  });
+  (DB.goals||[]).forEach(g=>{
+    if(g.status && g.status.includes('Achieved')){
+      const d = g.achievedDate || g.due;
+      if(d) out.push({date:d, icon:'🏆', title:'Goal achieved: '+g.name, src:'goal', id:g.id, page:'goals'});
+    }
+  });
+  (DB.learning||[]).forEach(l=>{
+    if(l.certDate)
+      out.push({date:l.certDate, icon:'🎓', title:'Certified: '+l.title, src:'study', id:l.id, page:'learning'});
+  });
+  return out;
+}
+
+function renderCalEventList(yr, mo){
+  const el = document.getElementById('calEventList');
+  if(!el) return;
+  const pre = yr+'-'+String(mo+1).padStart(2,'0');
+  const evs = getCalendarEvents().filter(e=>e.date.startsWith(pre)).sort((a,b)=>a.date.localeCompare(b.date));
+  if(!evs.length){ el.innerHTML=''; return; }
+  const label = {special:'Special', wishlist:'Wishlist', goal:'Goals', study:'Study'};
+  el.innerHTML = evs.map(e=>`<div class="cal-ev-row">
+    <span class="ce-date">${e.date.slice(8)} ${MO_NAMES[mo].slice(0,3)}</span>
+    <span>${e.icon}</span><span class="ce-title">${_ceEsc(e.title)}${e.notes?` <span style="font-weight:400;color:var(--text3)">— ${_ceEsc(e.notes)}</span>`:''}</span>
+    <span class="ce-src">${label[e.src]}</span>
+    ${e.src==='special'
+      ? `<button title="Delete" onclick="deleteCalEvent(${e.id})">✕</button>`
+      : `<button title="Open" style="color:var(--accent)" onclick="typeof showPage==='function'&&showPage('${e.page}')">→</button>`}
+  </div>`).join('');
+}
+
+const _CE_CFG = {
+  special:{tl:'Event title', ph:'e.g. Anniversary, Moved to new flat', dl:'Date'},
+  wishlist:{tl:'Item name', ph:'e.g. PlayStation 5', dl:'Purchase date', pl:'Pick from wishlist'},
+  goal:{tl:'Goal name', ph:'e.g. Run 10 km', dl:'Date achieved', pl:'Pick an existing goal'},
+  cert:{tl:'Certification name', ph:'e.g. CCNP Enterprise, AWS SAA', dl:'Date earned'}
+};
+
+function openCalEventModal(dateStr){
+  document.getElementById('ce_title').value='';
+  document.getElementById('ce_notes').value='';
+  document.getElementById('ce_amount').value='';
+  document.getElementById('ce_issuer').value='';
+  document.getElementById('ce_expiry').value='';
+  document.getElementById('ce_date').value = dateStr || _ceToday();
+  calEvSetType('special');
+  openModal('calEventModal');
+}
+
+function calEvSetType(t){
+  document.getElementById('ce_type').value=t;
+  document.querySelectorAll('#ce_tabs .cal-type-tab').forEach(x=>x.classList.toggle('on', x.dataset.t===t));
+  const c=_CE_CFG[t];
+  document.getElementById('ce_title_label').textContent=c.tl;
+  document.getElementById('ce_title').placeholder=c.ph;
+  document.getElementById('ce_date_label').textContent=c.dl;
+  const show=(id,on)=>document.getElementById(id).style.display=on?'':'none';
+  show('ce_amount_wrap', t==='wishlist' || t==='cert');
+  document.getElementById('ce_amount_label').textContent = t==='cert' ? 'Certificate price (MAD) → ledger' : 'Price (MAD)';
+  show('ce_issuer_wrap', t==='cert');
+  show('ce_expiry_wrap', t==='cert');
+  // existing-item picker
+  const pw=document.getElementById('ce_pick_wrap'), pk=document.getElementById('ce_pick');
+  let opts='';
+  if(t==='wishlist'){
+    const items=(DB.wishlist||[]).filter(w=>w.status!=='purchased');
+    opts='<option value="">➕ New item (not on wishlist)</option>'+items.map(w=>`<option value="${w.id}">${_ceEsc(w.name)}${w.price?' — '+Number(w.price).toLocaleString()+' MAD':''}</option>`).join('');
+  } else if(t==='goal'){
+    const items=(DB.goals||[]).filter(g=>!(g.status||'').includes('Achieved'));
+    opts='<option value="">➕ New goal (already done)</option>'+items.map(g=>`<option value="${g.id}">${_ceEsc(g.name)}</option>`).join('');
+  }
+  if(opts){ pk.innerHTML=opts; document.getElementById('ce_pick_label').textContent=c.pl; pw.style.display=''; } else pw.style.display='none';
+  // sync options
+  const so=document.getElementById('ce_sync_opts'), sw=document.getElementById('ce_sync_wrap');
+  const cb=(id,lbl,chk)=>`<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="${id}" ${chk?'checked':''}/> ${lbl}</label>`;
+  if(t==='special'){ so.innerHTML=cb('ce_s_goal','🎯 Also add as a Goal (achieved on this date)',false); sw.style.display=''; }
+  else if(t==='cert'){ so.innerHTML=cb('ce_s_goal','🎯 Add as achieved Goal',true)+cb('ce_s_study','📚 Add to Study (Learning Log)',true); sw.style.display=''; }
+  else if(t==='wishlist'){ so.innerHTML='<span style="color:var(--text3)">Marks the wishlist item as 🎉 Purchased on this date.</span>'; sw.style.display=''; }
+  else { so.innerHTML='<span style="color:var(--text3)">Marks the goal as ✅ Achieved on this date.</span>'; sw.style.display=''; }
+}
+
+function calEvPickChanged(){
+  const t=document.getElementById('ce_type').value, v=+document.getElementById('ce_pick').value||0;
+  const ti=document.getElementById('ce_title');
+  if(!v){ ti.disabled=false; return; }
+  if(t==='wishlist'){ const w=DB.wishlist.find(x=>x.id===v); if(w){ ti.value=w.name; document.getElementById('ce_amount').value=w.price||''; } }
+  if(t==='goal'){ const g=DB.goals.find(x=>x.id===v); if(g) ti.value=g.name; }
+}
+
+function saveCalEvent(){
+  const t=document.getElementById('ce_type').value;
+  const title=document.getElementById('ce_title').value.trim();
+  const date=document.getElementById('ce_date').value;
+  const notes=document.getElementById('ce_notes').value.trim();
+  if(!title){ toast('⚠️ Please enter a title'); return; }
+  if(!date){ toast('⚠️ Please pick a date'); return; }
+  const pickId=+(document.getElementById('ce_pick')||{}).value||0;
+  const checked=id=>{ const e=document.getElementById(id); return !!(e && e.checked); };
+  const newGoal=(name,cat,extra)=>({id:Date.now()+Math.floor(Math.random()*1000),name,cat:cat,status:'✅ Achieved',target:0,saved:0,progressPct:100,start:'',due:date,achievedDate:date,priority:'🟡 Medium',monthlySave:0,notes:notes,subtasks:[],...(extra||{})});
+  let msg='Event saved ✓', extra='';
+
+  if(t==='special'){
+    DB.calendarEvents.push({id:Date.now(), date, title, icon:'⭐', notes});
+    if(checked('ce_s_goal')){ DB.goals.push(newGoal(title,'🚗 Personal')); _persistGoals(); msg='Event + goal saved ✓'; }
+  }
+  else if(t==='wishlist'){
+    const price=+document.getElementById('ce_amount').value||0;
+    let w=pickId?DB.wishlist.find(x=>x.id===pickId):null;
+    if(w){ w.status='purchased'; w.purchaseDate=date; if(price) w.price=price; if(notes) w.notes=(w.notes?w.notes+' · ':'')+notes; }
+    else DB.wishlist.push({id:Date.now(),name:title,cat:'💻 Tech',priority:'medium',price,saved:price,monthly:0,notes,status:'purchased',purchaseDate:date,createdAt:Date.now()});
+    msg='🛒 Purchase synced to Wishlist ✓';
+    try{ renderWishlist(); }catch(e){}
+  }
+  else if(t==='goal'){
+    let g=pickId?DB.goals.find(x=>x.id===pickId):null;
+    if(g){ g.status='✅ Achieved'; g.achievedDate=date; g.progressPct=100; if(g.target) g.saved=g.target; if(_syncGoalCertLedger(g)==='added') extra=' · '+fmtC(g.certCost)+' logged to ledger'; }
+    else DB.goals.push(newGoal(title,'🚗 Personal'));
+    _persistGoals(); msg='🏆 Goal marked achieved ✓'+extra;
+    try{ renderGoals(); }catch(e){}
+  }
+  else if(t==='cert'){
+    const issuer=document.getElementById('ce_issuer').value.trim();
+    const expiry=document.getElementById('ce_expiry').value;
+    const wantGoal=checked('ce_s_goal'), wantStudy=checked('ce_s_study');
+    const price=+document.getElementById('ce_amount').value||0;
+    let goalObj=null;
+    if(wantGoal){ goalObj=newGoal(title,'📚 Education',{certCost:price}); _syncGoalCertLedger(goalObj); DB.goals.push(goalObj); _persistGoals(); }
+    let studyTx=null;
+    if(price>0 && !wantGoal){ studyTx=_addSavingsTransaction(price,'Certification: '+title,{category:'📚 Education',tags:'certification',date,method:'💳 Card'}); }
+    if(wantStudy){
+      DB.learning.push({id:Date.now(),title,type:'🏅 Certification',author:issuer,cat:'💻 Tech',start:date,status:'✅ Completed',rating:'',rec:'Yes',takeaway:expiry?('Expires '+expiry):'',notes,certDate:date,certExpiry:expiry||'',certCost:price,certTxId:studyTx||undefined});
+    }
+    if(price>0 && (goalObj||studyTx)) extra=' · '+fmtC(price)+' logged to ledger';
+    if(!wantStudy && !wantGoal){ DB.calendarEvents.push({id:Date.now(),date,title:'Certified: '+title,icon:'🎓',notes}); }
+    msg='🎓 Certification added'+(wantStudy&&wantGoal?' to Study + Goals':wantStudy?' to Study':wantGoal?' to Goals':'')+' ✓'+extra;
+    try{ renderLearning(); }catch(e){}
+    try{ renderGoals(); }catch(e){}
+  }
+  saveDB();
+  closeModal('calEventModal');
+  try{ renderDashCalendar(); }catch(e){}
+  toast(msg);
+}
+
+function deleteCalEvent(id){
+  const e=(DB.calendarEvents||[]).find(x=>x.id===id);
+  if(!e) return;
+  try{ _historyPush('Delete calendar event: '+(e.title||'')); }catch(_){}
+  DB.calendarEvents=DB.calendarEvents.filter(x=>x.id!==id);
+  saveDB(); renderDashCalendar(); toast('Event removed');
 }
 
 // ─── UNIVERSAL LEAVE POLICY ENGINE ───────────────────────────────────────────
@@ -12987,13 +13279,13 @@ function saveLeave(){
   saveDB(); closeModal('leaveEntryModal'); renderLeave(); toast('Leave logged ✓');
 }
 
-function openLearningModal(){ document.getElementById('learn_id').value=''; openModal('learningModal'); }
+function openLearningModal(){ document.getElementById('learn_id').value=''; document.getElementById('learn_certdate').value=''; openModal('learningModal'); }
 function saveLearning(){
   const id = +document.getElementById('learn_id').value||null;
-  const item = {id:id||Date.now(),title:document.getElementById('learn_title').value,type:document.getElementById('learn_type').value,author:document.getElementById('learn_author').value,cat:document.getElementById('learn_cat').value,start:document.getElementById('learn_start').value,status:document.getElementById('learn_status').value,rating:document.getElementById('learn_rating').value,rec:document.getElementById('learn_rec').value,takeaway:document.getElementById('learn_takeaway').value,notes:document.getElementById('learn_notes').value};
+  const item = {id:id||Date.now(),title:document.getElementById('learn_title').value,type:document.getElementById('learn_type').value,author:document.getElementById('learn_author').value,cat:document.getElementById('learn_cat').value,start:document.getElementById('learn_start').value,status:document.getElementById('learn_status').value,rating:document.getElementById('learn_rating').value,rec:document.getElementById('learn_rec').value,takeaway:document.getElementById('learn_takeaway').value,notes:document.getElementById('learn_notes').value,certDate:document.getElementById('learn_certdate').value||''};
   if(id){ const i=DB.learning.findIndex(x=>x.id===id); if(i>=0) DB.learning[i]=item; else DB.learning.push(item); }
   else DB.learning.push(item);
-  saveDB(); closeModal('learningModal'); renderLearning(); toast('Learning item saved ✓');
+  saveDB(); closeModal('learningModal'); renderLearning(); try{ renderDashCalendar(); }catch(e){} toast('Learning item saved ✓');
 }
 
 // ─── IMPORT / EXPORT ────────────────────────────────────────────────────────
@@ -15485,6 +15777,8 @@ function kanbanDrop(e, colStatus) {
   if (!goal) return;
   const statusMapping = { todo: '⏸ On Hold', doing: '🔄 In Progress', done: '✅ Achieved' };
   goal.status = statusMapping[colStatus];
+  if (goal.status.includes('Achieved') && !goal.achievedDate) goal.achievedDate = _ceToday();
+  try { _syncGoalCertLedger(goal); } catch(e) { console.warn(e); }
   dragGoalId = null;
   autoSave();
   renderGoalsKanban();
@@ -20619,6 +20913,7 @@ function saveWishlistItem() {
   saveDB();
   closeModal('wishlistModal');
   renderWishlist();
+  try{ renderDashCalendar(); }catch(e){}
 }
 
 function deleteWishlistItem(id) {
@@ -20679,6 +20974,7 @@ function markWishlistPurchased(id) {
   item.purchaseDate = item.purchaseDate || new Date().toISOString().slice(0,10);
   saveDB();
   renderWishlist();
+  try{ renderDashCalendar(); }catch(e){}
   toast(`🎉 "${item.name}" marked as purchased!`);
 }
 
