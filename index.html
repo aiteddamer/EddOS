@@ -4056,7 +4056,7 @@ window._fbHandleEmailSubmit = function() {
 <div class="form-group full"><label class="form-label">Goal Name</label><input class="form-input" id="goal_name" placeholder="e.g. Buy PlayStation 5"/></div>
 <div class="form-group"><label class="form-label">Category</label>
 <select class="form-input" id="goal_cat" onchange="goalCatChanged()">
-<option>🏠 Home</option><option>🚗 Personal</option><option>📚 Education</option>
+<option>🏠 Home</option><option>🚗 Personal</option><option>📚 Education</option><option>🎓 Certification</option>
 <option>💰 Financial</option><option>🏋️ Health</option><option>✈️ Travel</option>
 </select>
 </div>
@@ -10617,6 +10617,7 @@ function deleteLeaveEntryById(id) {
 
 // ─── GOALS ──────────────────────────────────────────────────────────────────
 function renderGoals(){
+  try{ _certEnsureLinked(); }catch(e){ console.warn('cert link',e); }
   const yr = activeYear === 'all' ? null : +activeYear;
   const allGoals = DB.goals.filter(g => g.name);
   const goals = yr ? allGoals.filter(g => !g.start || new Date(g.start).getFullYear() === yr) : allGoals;
@@ -10689,7 +10690,7 @@ function renderGoals(){
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div style="font-family:'Syne',sans-serif;font-size:20px;font-weight:800;color:var(--text);line-height:1.2">${g.name}</div>
         <div style="display:flex;gap:6px;flex-shrink:0;margin-left:16px;align-items:center">
-          ${((!isMoney || +g.certCost>0) && !(g.status||'').includes('Achieved')) ? `<button onclick="completeCertGoal(${g.id})" style="padding:6px 14px;background:rgba(52,199,89,0.12);border:1.5px solid rgba(52,199,89,0.4);color:var(--surplus);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600">✅ Complete</button>` : ''}
+          ${((!isMoney || +g.certCost>0 || g.cat===CERT_CAT) && !(g.status||'').includes('Achieved')) ? `<button onclick="completeCertGoal(${g.id})" style="padding:6px 14px;background:rgba(52,199,89,0.12);border:1.5px solid rgba(52,199,89,0.4);color:var(--surplus);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600">✅ Complete</button>` : ''}
           ${isMoney ? `<button onclick="openUpdateSavings(${g.id})" style="padding:6px 14px;background:rgba(59,107,255,0.08);border:1.5px solid rgba(59,107,255,0.35);color:var(--accent);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(59,107,255,0.15)'" onmouseout="this.style.background='rgba(59,107,255,0.08)'">💰 Update</button>` : ''}
           <button onclick="editGoal(${g.id})" style="padding:6px 16px;background:var(--surface);border:1.5px solid var(--border2);color:var(--text2);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px">Edit</button>
           <button onclick="deleteGoal(${g.id})" style="padding:6px 14px;background:var(--surface);border:1.5px solid rgba(239,68,68,0.45);color:#ef4444;border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(239,68,68,0.07)'" onmouseout="this.style.background='var(--surface)'">Del</button>
@@ -10758,7 +10759,7 @@ function editGoal(id){
   goalApplyCategory(g.cat||document.getElementById('goal_cat').value, Object.assign({}, g.extra||{}, g.certCost?{certCost:g.certCost}:{}), !!(+g.target||+g.saved||+g.monthlySave));
   openModal('goalModal');
 }
-function deleteGoal(id){ const _g=DB.goals.find(x=>x.id===id); _historyPush('Delete goal' + (_g?': '+(_g.name||''):'')); DB.goals=DB.goals.filter(g=>g.id!==id); _persistGoals(); saveDB(); renderGoals(); }
+function deleteGoal(id){ const _g=DB.goals.find(x=>x.id===id); _historyPush('Delete goal' + (_g?': '+(_g.name||''):'')); DB.goals=DB.goals.filter(g=>g.id!==id); if(_g&&_g.certId){ DB.learning=(DB.learning||[]).filter(l=>l.certId!==_g.certId); toast('Also removed from Learning Log'); } _persistGoals(); saveDB(); renderGoals(); }
 
 // ─── FRIENDS ────────────────────────────────────────────────────────────────
 function renderFriends(){
@@ -11242,6 +11243,7 @@ function saveSubInline(id) {
 
 // ─── LEARNING ────────────────────────────────────────────────────────────────
 function renderLearning(){
+  try{ _certEnsureLinked(); }catch(e){ console.warn('cert link',e); }
   const items = DB.learning;
   const books = items.filter(i=>i.type==='📖 Book'&&i.status==='✅ Completed').length;
   const courses = items.filter(i=>i.type==='🎓 Course'&&i.status==='✅ Completed').length;
@@ -11280,7 +11282,7 @@ function renderLearning(){
   }).join('');
   document.getElementById('learningTable').innerHTML = `<thead><tr><th>#</th><th>Title</th><th>Type</th><th>Author/Platform</th><th>Category</th><th>Status</th><th>Start</th><th>Rating</th><th>Key Takeaway</th><th>Session Timer</th><th></th></tr></thead><tbody>${rows}</tbody>`;
 }
-function deleteLearning(id){ const _lr=DB.learning.find(x=>x.id===id); _historyPush('Delete learning' + (_lr?': '+(_lr.title||_lr.name||''):'')); DB.learning=DB.learning.filter(l=>l.id!==id); saveDB(); renderLearning(); }
+function deleteLearning(id){ const _lr=DB.learning.find(x=>x.id===id); _historyPush('Delete learning' + (_lr?': '+(_lr.title||_lr.name||''):'')); DB.learning=DB.learning.filter(l=>l.id!==id); if(_lr&&_lr.certId){ DB.goals=(DB.goals||[]).filter(g=>g.certId!==_lr.certId); _persistGoals(); toast('Also removed from Goals'); } saveDB(); renderLearning(); }
 
 // ─── MODALS ──────────────────────────────────────────────────────────────────
 function openModal(id){ if(id==='goalModal'||id==='learningModal'){ try{ _refreshAllCustomSelects(); }catch(e){} } document.getElementById(id).classList.add('open'); }
@@ -11866,9 +11868,10 @@ function saveGoal(){
   const _moneyOn = document.getElementById('goal_target_grp').style.display !== 'none';
   const _cat = document.getElementById('goal_cat').value;
   const extra = _collectFields('gx', _goalSchema(_cat).fields);
-  const certCost = +extra.certCost || 0; delete extra.certCost;
+  const _certCost0 = +extra.certCost || 0; delete extra.certCost;
   const target = _moneyOn ? (+document.getElementById('goal_target').value||0) : 0;
   const saved  = _moneyOn ? (+document.getElementById('goal_saved').value||0) : 0;
+  const certCost = (_cat===CERT_CAT) ? target : _certCost0;   // a certificate's price is its target
   let progressPct = target > 0 ? Math.min(100, Math.round((saved/target)*100)) : 0;
   const g = {
     id: id||Date.now(),
@@ -11884,6 +11887,7 @@ function saveGoal(){
     certCost,
     extra,
     certTxId:   ((DB.goals.find(x=>x.id===id)||{}).certTxId) || undefined,
+    certId:     ((DB.goals.find(x=>x.id===id)||{}).certId) || undefined,
     priority:   document.getElementById('goal_priority').value,
     monthlySave: _moneyOn ? (+document.getElementById('goal_monthly_save').value||0) : 0,
     notes:      document.getElementById('goal_notes').value,
@@ -11893,6 +11897,7 @@ function saveGoal(){
   const _certRes = _syncGoalCertLedger(g);
   if(id){ const idx=DB.goals.findIndex(x=>x.id===id); if(idx>=0) DB.goals[idx]=g; else DB.goals.push(g); }
   else DB.goals.push(g);
+  _certSyncFromGoal(g);
   _persistGoals();
   saveDB(); closeModal('goalModal'); renderGoals(); try{ renderDashCalendar(); }catch(e){}
   toast(_certRes==='added' ? `Goal saved — ${fmtC(g.certCost)} logged to ledger ✓` : _certRes==='removed' ? 'Goal saved — certificate expense removed from ledger' : 'Goal saved ✓');
@@ -12018,7 +12023,7 @@ function _syncGoalCertLedger(g) {
   const cost = +g.certCost || 0;
   const done = (g.status || '').includes('Achieved');
   const date = g.achievedDate || _ceToday();
-  const desc = 'Certification: ' + (g.name || 'Certificate');
+  const desc = (g.cat===CERT_CAT ? 'Certification: ' : 'Education: ') + (g.name || 'Certificate');
   if (done && cost > 0) {
     if (g.certTxId) {
       const f = _findLedgerTx(g.certTxId);
@@ -12028,7 +12033,7 @@ function _syncGoalCertLedger(g) {
         return 'updated';
       }
     }
-    g.certTxId = _addSavingsTransaction(cost, desc, { category: '📚 Education', tags: 'certification', date, method: '💳 Card' });
+    g.certTxId = _addSavingsTransaction(cost, desc, { category: '📚 Education', tags: (g.cat===CERT_CAT ? 'certification' : 'education'), date, method: '💳 Card' });
     return 'added';
   }
   if (g.certTxId) { _removeLedgerTx(g.certTxId); delete g.certTxId; return 'removed'; }
@@ -12039,6 +12044,7 @@ function completeCertGoal(id) {
   if (!g) return;
   g.status = '✅ Achieved'; g.achievedDate = _ceToday(); g.progressPct = 100;
   const r = _syncGoalCertLedger(g);
+  _certSyncFromGoal(g);
   _persistGoals(); saveDB(); renderGoals();
   try { renderDashCalendar(); } catch (e) {}
   toast(r === 'added' ? `🎓 Completed — ${fmtC(g.certCost)} logged to ledger ✓` : '🎓 Goal completed ✓');
@@ -12059,6 +12065,7 @@ function saveUpdateSavings() {
   // toward Net Saved / Year Comparison (only when saved amount increases —
   // a downward correction doesn't retroactively remove a past transaction).
   if (diff > 0) _addSavingsTransaction(diff, `Goal: ${DB.goals[idx].name || 'Savings goal'}`);
+  _certSyncFromGoal(DB.goals[idx]);
   _persistGoals();
   saveDB();
   closeModal('updateSavingsModal');
@@ -12953,6 +12960,7 @@ function renderDashCalendar() {
 
 // ─── TYPE-SPECIFIC FIELDS (Goals by category · Learning by type) ───────────────
 // Each category / type shows only the fields that make sense for it.
+const CERT_CAT = '🎓 Certification';
 const GOAL_SCHEMAS = {
   '🏠 Home': { money:true, tl:'Budget (MAD)', sl:'Saved so far (MAD)', al:'Completed on 🏆', fields:[
     {k:'location', l:'Room / Location', ph:'Living room, Kitchen…'},
@@ -12962,9 +12970,12 @@ const GOAL_SCHEMAS = {
     {k:'motivation', l:'Why it matters', full:true},
     {k:'nextStep',   l:'Next step', full:true} ]},
   '📚 Education': { money:false, al:'Date of completion 🏆', fields:[
-    {k:'kind',     l:'Credential type', t:'select', opts:['Certification','Degree','Course','Language','Other']},
-    {k:'provider', l:'Issuer / Provider', ph:'Cisco, CompTIA, Coursera…'},
-    {k:'certCost', l:'Exam / course price (MAD) → ledger', s:'Price', t:'number', ph:'e.g. 3500'},
+    {k:'kind',     l:'Type', t:'select', opts:['Degree','Course','Language','Other']},
+    {k:'provider', l:'Provider / School', ph:'Coursera, university…'},
+    {k:'certCost', l:'Course / tuition price (MAD) → ledger', s:'Price', t:'number', ph:'e.g. 3500'},
+    {k:'examDate', l:'Exam date', t:'date'} ]},
+  '🎓 Certification': { money:true, tl:'Exam price (MAD)', sl:'Saved so far (MAD)', al:'Date of completion 🎓', fields:[
+    {k:'provider', l:'Issuer', ph:'Cisco, CompTIA, AWS…'},
     {k:'examDate', l:'Exam date', t:'date'},
     {k:'expiry',   l:'Expiration date', t:'date'},
     {k:'credId',   l:'Credential ID', ph:'Optional'} ]},
@@ -13046,7 +13057,7 @@ function goalApplyCategory(cat, vals, forceMoney){
   document.getElementById('goal_target_label').textContent = sc.tl || 'Target (MAD)';
   document.getElementById('goal_saved_label').textContent  = sc.sl || 'Saved/Done (MAD)';
   document.getElementById('goal_achieved_label').textContent = sc.al || 'Achieved Date 🏆';
-  document.getElementById('goal_extra_fields').innerHTML = _fieldsHtml('gx', sc.fields, vals || _gxDraft[cat] || {});
+  document.getElementById('goal_extra_fields').innerHTML = (cat===CERT_CAT ? '<div class="form-group full" style="font-size:11px;color:var(--text3);font-family:\'DM Mono\',monospace">🔗 Certifications are kept in sync with the Learning Log (and any savings entries linked to them).</div>' : '') + _fieldsHtml('gx', sc.fields, vals || _gxDraft[cat] || {});
 }
 function goalCatChanged(){
   if(_gxCat) _gxDraft[_gxCat] = _collectFields('gx', _goalSchema(_gxCat).fields);
@@ -13075,6 +13086,7 @@ function _goalChips(g){
       if(e[f.k]!=null && e[f.k]!=='') parts.push(`${_ceEsc(f.s||f.l)}: <b>${_ceEsc(e[f.k])}</b>`);
     });
   }
+  if(g.certId) parts.push('🔗 Synced with Learning Log');
   if(+g.certCost>0){
     const done=(g.status||'').includes('Achieved');
     parts.push(`💳 Price: <b>${fmtC(+g.certCost)}</b>${g.certTxId?' · <span style="color:var(--surplus)">logged to ledger ✓</span>':done?'':' · logs to ledger when completed'}`);
@@ -13089,7 +13101,7 @@ function learnApplyType(type, vals){
   const sc = _learnSchema(type);
   _lxType = type;
   document.getElementById('learn_author_label').textContent = sc.al;
-  document.getElementById('learn_extra_fields').innerHTML = _fieldsHtml('lx', sc.fields, vals || _lxDraft[type] || {});
+  document.getElementById('learn_extra_fields').innerHTML = (type==='🏅 Certification' ? '<div class="form-group full" style="font-size:11px;color:var(--text3);font-family:\'DM Mono\',monospace">🔗 Certifications are kept in sync with Goals — price, dates, status and savings progress update on both sides.</div>' : '') + _fieldsHtml('lx', sc.fields, vals || _lxDraft[type] || {});
 }
 function learnTypeChanged(){
   if(_lxType) _lxDraft[_lxType] = _collectFields('lx', _learnSchema(_lxType).fields);
@@ -13109,10 +13121,12 @@ function _learnSummary(it){
       else parts.push(`${f.s||f.l}: ${v}`);
     });
   }
+  if(it.certId){ const _g=_certFindGoal(it.certId); if(_g){ const _t=+_g.certCost||+_g.target||0; if(_t>0 && !(_g.status||'').includes('Achieved')) parts.push(`Saved ${fmtC(+_g.saved||0,0)} / ${fmtC(_t,0)}`); parts.push('🔗 Goal'); } }
   const link = it.link ? ` <a href="${_ceEsc(it.link)}" target="_blank" rel="noopener" style="color:var(--accent)">🔗</a>` : '';
   return (parts.length||link) ? `<div style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace;margin-top:3px">${parts.map(_ceEsc).join(' · ')}${link}</div>` : '';
 }
 function _syncLearningLedger(it){
+  if(it.type==='🏅 Certification' || it.certId) return null; // certificates log to the ledger through their linked Goal
   const cost=+it.certCost||0, done=(it.status||'').includes('Completed');
   const date=it.certDate||_ceToday();
   const desc='Certification: '+(it.title||'Certificate');
@@ -13126,6 +13140,129 @@ function _syncLearningLedger(it){
   }
   if(it.certTxId){ _removeLedgerTx(it.certTxId); delete it.certTxId; return 'removed'; }
   return null;
+}
+
+// ─── CERTIFICATE SYNC: Goals ⇄ Learning Log ─────────────────────────────────────
+// A certificate lives in BOTH places, tied together by a shared `certId`.
+//   • Goal  (category 🎓 Certification) = source of truth for money: price → target,
+//     saved amount, and the single ledger expense logged when it is completed.
+//   • Learning item (type 🏅 Certification) = mirrors name, issuer, dates, status, price.
+// Any path (Goals, Learning Log, a 💰 Savings entry, the calendar) updates both.
+// 📚 Education goals are a separate category and are never linked.
+function _newCertId(){ return 'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
+function _isCertGoal(g){ return !!g && g.cat===CERT_CAT; }
+function _certFindGoal(cid){ return cid ? (DB.goals||[]).find(g=>g.certId===cid) : null; }
+function _certFindLearning(cid){ return cid ? (DB.learning||[]).find(l=>l.certId===cid) : null; }
+function _goalStatusToLearn(st){ st=st||''; return st.includes('Achieved')?'✅ Completed':st.includes('Not Started')||st.includes('Hold')?'🚀 Not Started':'🔄 In Progress'; }
+function _learnStatusToGoal(st){ st=st||''; return st.includes('Completed')?'✅ Achieved':st.includes('Not Started')?'⏳ Not Started':'🔄 In Progress'; }
+function _setOrDel(o,k,v){ if(v===''||v==null||v===0) delete o[k]; else o[k]=v; }
+
+// Goal → Learning Log (creates the learning item when missing)
+function _certSyncFromGoal(g){
+  if(!g) return;
+  if(g.cat!==CERT_CAT){            // no longer a certificate → unlink, keep the learning item as a plain Course
+    if(g.certId){ const l=_certFindLearning(g.certId); if(l){ l.type='🎓 Course'; delete l.certId; } delete g.certId; }
+    return;
+  }
+  if(!g.certId) g.certId=_newCertId();
+  if(!DB.learning) DB.learning=[];
+  const e=g.extra||{}, done=(g.status||'').includes('Achieved');
+  let l=_certFindLearning(g.certId), isNew=false;
+  if(!l){ isNew=true; l={id:Date.now()+Math.floor(Math.random()*1000), cat:'💻 Tech', rating:'', rec:'Yes', takeaway:'', notes:g.notes||''}; DB.learning.push(l); }
+  l.certId=g.certId; l.type='🏅 Certification'; l.title=g.name||'';
+  l.author=e.provider||'';
+  if(g.start) l.start=g.start; else if(isNew) l.start='';
+  // keep the learning status when it already maps to the goal's (e.g. goal "On Hold")
+  if(_learnStatusToGoal(l.status)!==g.status && !(g.status||'').includes('Hold')) l.status=_goalStatusToLearn(g.status);
+  else if(!l.status) l.status=_goalStatusToLearn(g.status);
+  _setOrDel(l,'certCost',+g.certCost||+g.target||0);
+  _setOrDel(l,'examDate',e.examDate||'');
+  _setOrDel(l,'certExpiry',e.expiry||'');
+  _setOrDel(l,'credId',e.credId||'');
+  _setOrDel(l,'certDate',done?(g.achievedDate||_ceToday()):'');
+  delete l.certTxId;               // the goal owns the ledger entry
+}
+// Learning Log → Goal (creates the goal when missing). Returns the ledger result.
+function _certSyncFromLearning(it, opts){
+  opts=opts||{};
+  if(!it.certId) it.certId=_newCertId();
+  const done=(it.status||'').includes('Completed');
+  if(done && !it.certDate) it.certDate=_ceToday();
+  let g=_certFindGoal(it.certId);
+  if(!g){
+    g={id:Date.now()+Math.floor(Math.random()*1000), cat:CERT_CAT, status:_learnStatusToGoal(it.status), target:0, saved:0, progressPct:0,
+       start:it.start||'', due:it.examDate||'', achievedDate:'', certCost:0, extra:{}, priority:'🟡 Medium', monthlySave:0, notes:it.notes||'', subtasks:[]};
+    DB.goals.push(g);
+  }
+  g.certId=it.certId; g.cat=CERT_CAT; g.name=it.title||'';
+  if(_goalStatusToLearn(g.status)!==it.status) g.status=_learnStatusToGoal(it.status);
+  if(it.start) g.start=it.start;
+  const price=+it.certCost||0;
+  g.certCost=price; g.target=price;
+  g.progressPct = done ? 100 : (price>0 ? Math.min(100,Math.round(((+g.saved||0)/price)*100)) : 0);
+  g.achievedDate = done ? it.certDate : '';
+  g.extra=Object.assign({}, g.extra||{});
+  _setOrDel(g.extra,'provider',it.author||'');
+  _setOrDel(g.extra,'examDate',it.examDate||'');
+  _setOrDel(g.extra,'expiry',it.certExpiry||'');
+  _setOrDel(g.extra,'credId',it.credId||'');
+  if(it.certTxId){ if(!g.certTxId) g.certTxId=it.certTxId; delete it.certTxId; }   // hand a legacy ledger entry to the goal
+  let r=null;
+  if(!opts.noLedger) r=_syncGoalCertLedger(g);
+  _persistGoals();
+  return r;
+}
+// Learning item changed away from "Certification": the goal becomes a plain Education goal
+function _certDetachFromLearning(it){
+  const g=_certFindGoal(it.certId);
+  if(g){ g.cat='📚 Education'; g.extra=Object.assign({}, g.extra||{}, {kind:'Course'}); delete g.certId; _persistGoals(); }
+  delete it.certId;
+}
+// Runs when Goals / Learning Log open. Idempotent; never adds ledger entries for old data.
+let _certMigBusy=false;
+function _certEnsureLinked(){
+  if(_certMigBusy || activeYear==='all' || !DB || !DB.goals || !DB.learning) return false;
+  _certMigBusy=true; let changed=false;
+  try{
+    // 1. old "Education" goals that were really certifications → 🎓 Certification
+    DB.goals.forEach(g=>{
+      const k=(g.extra||{}).kind;
+      if(g.cat==='📚 Education' && (k==='Certification' || (!k && /\bcert/i.test(g.name||'')))){
+        g.cat=CERT_CAT; if(g.extra) delete g.extra.kind;
+        if(!(+g.target>0) && +g.certCost>0) g.target=+g.certCost;
+        if(!(+g.certCost>0) && +g.target>0) g.certCost=+g.target;
+        changed=true;
+      }
+    });
+    const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+    const certLearn=DB.learning.filter(l=>l.type==='🏅 Certification');
+    // 2. goals → make sure each has a learning item (match an existing one by name first)
+    DB.goals.filter(g=>g.cat===CERT_CAT).forEach(g=>{
+      if(g.certId && certLearn.some(l=>l.certId===g.certId)) return;
+      if(!g.certId){
+        const m=certLearn.find(l=>!l.certId && norm(l.title) && norm(l.title)===norm(g.name));
+        if(m){
+          const e=g.extra=g.extra||{};
+          if(!e.provider && m.author) e.provider=m.author;
+          if(!e.examDate && m.examDate) e.examDate=m.examDate;
+          if(!e.expiry && m.certExpiry) e.expiry=m.certExpiry;
+          if(!e.credId && m.credId) e.credId=m.credId;
+          if(!(+g.certCost>0) && +m.certCost>0){ g.certCost=+m.certCost; if(!(+g.target>0)) g.target=+m.certCost; }
+          if(!(g.status||'').includes('Achieved') && (m.status||'').includes('Completed')){ g.status='✅ Achieved'; g.achievedDate=m.certDate||_ceToday(); g.progressPct=100; }
+          if(m.certTxId){ if(!g.certTxId) g.certTxId=m.certTxId; delete m.certTxId; }
+          g.certId=m.certId=_newCertId();
+        } else g.certId=_newCertId();
+      }
+      _certSyncFromGoal(g); changed=true;
+    });
+    // 3. learning certificates with no goal yet → create the goal (no ledger side-effects)
+    DB.learning.filter(l=>l.type==='🏅 Certification').forEach(l=>{
+      if(l.certId && DB.goals.some(g=>g.certId===l.certId)) return;
+      _certSyncFromLearning(l,{noLedger:true}); changed=true;
+    });
+    if(changed){ _persistGoals(); saveDB(); }
+  } finally { _certMigBusy=false; }
+  return changed;
 }
 
 // ─── SAVINGS ENTRY → GOAL / CERTIFICATE SYNC ───────────────────────────────────
@@ -13142,7 +13279,7 @@ function populateTxGoalDropdown(selectedId){
   const opt=(v,t)=>`<option value="${v}">${_ceEsc(t)}</option>`;
   const lbl=g=>{
     const tgt=+g.target || +g.certCost || 0;
-    return (+g.certCost>0?'🎓 ':'🎯 ')+g.name+(tgt>0?`  —  ${fmtC(+g.saved||0,0)} / ${fmtC(tgt,0)}`:(+g.saved>0?`  —  ${fmtC(+g.saved,0)}`:''));
+    return (_isCertGoal(g)?'🎓 ':'🎯 ')+g.name+(tgt>0?`  —  ${fmtC(+g.saved||0,0)} / ${fmtC(tgt,0)}`:(+g.saved>0?`  —  ${fmtC(+g.saved,0)}`:''));
   };
   sel.innerHTML = opt('','💰 General savings (no goal)')
     + goals.map(g=>opt(g.id,lbl(g))).join('')
@@ -13172,8 +13309,8 @@ function txAutoFill(){
   if(!d||!t) return;
   const v=document.getElementById('tx_goal_id').value;
   let name='', isCert=false;
-  if(v==='__new__'){ name=document.getElementById('tx_ng_name').value.trim(); isCert=document.getElementById('tx_ng_cat').value==='📚 Education'; }
-  else if(v){ const g=(DB.goals||[]).find(x=>x.id===+v); if(g){ name=g.name||''; isCert=+g.certCost>0; } }
+  if(v==='__new__'){ name=document.getElementById('tx_ng_name').value.trim(); isCert=document.getElementById('tx_ng_cat').value===CERT_CAT; }
+  else if(v){ const g=(DB.goals||[]).find(x=>x.id===+v); if(g){ name=g.name||''; isCert=_isCertGoal(g); } }
   const slug=name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
   const newDesc=name?('Goal: '+name):'';
   const newTags=name?['savings-goal',...(isCert?['certification']:[]),slug].filter(Boolean).join(', '):'';
@@ -13181,9 +13318,9 @@ function txAutoFill(){
   if(t.value===''||t.value===_txAutoTags) t.value=newTags;
   _txAutoDesc=newDesc; _txAutoTags=newTags;
 }
-// Category = 📚 Education turns the new goal into a certificate goal (price → ledger when completed)
+// Category = 🎓 Certification turns the new goal into a certificate (also added to the Learning Log) (price → ledger when completed)
 function txNewCatChanged(){
-  const isCert=document.getElementById('tx_ng_cat').value==='📚 Education';
+  const isCert=document.getElementById('tx_ng_cat').value===CERT_CAT;
   document.getElementById('tx_ng_name_label').textContent=isCert?'Certificate / course name':'New goal name';
   document.getElementById('tx_ng_name').placeholder=isCert?'e.g. CCNP Enterprise':'e.g. Japan trip';
   document.getElementById('tx_ng_target_label').textContent=isCert?'Certificate price (MAD) *':'Target (MAD)';
@@ -13200,7 +13337,7 @@ function _validateTxGoalLink(){
   const v=document.getElementById('tx_goal_id').value;
   if(v!=='__new__') return true;
   if(!document.getElementById('tx_ng_name').value.trim()){ toast('⚠️ Give the new goal a name'); document.getElementById('tx_ng_name').focus(); return false; }
-  if(document.getElementById('tx_ng_cat').value==='📚 Education' && !(+document.getElementById('tx_ng_target').value>0)){ toast('⚠️ Enter the certificate price'); document.getElementById('tx_ng_target').focus(); return false; }
+  if(document.getElementById('tx_ng_cat').value===CERT_CAT && !(+document.getElementById('tx_ng_target').value>0)){ toast('⚠️ Enter the certificate price'); document.getElementById('tx_ng_target').focus(); return false; }
   return true;
 }
 // Returns the goal id to link (creating a new goal when asked), or null.
@@ -13209,16 +13346,17 @@ function _resolveTxGoalLink(date){
   const v=document.getElementById('tx_goal_id').value;
   if(!v) return null;
   if(v==='__new__'){
-    const isCert=document.getElementById('tx_ng_cat').value==='📚 Education';
+    const isCert=document.getElementById('tx_ng_cat').value===CERT_CAT;
     const target=+document.getElementById('tx_ng_target').value||0;
     const g={ id:Date.now()+Math.floor(Math.random()*1000),
       name:document.getElementById('tx_ng_name').value.trim(),
       cat:document.getElementById('tx_ng_cat').value||'💰 Financial',
       status:'🔄 In Progress', target, saved:0, progressPct:0, start:date,
       due:document.getElementById('tx_ng_due').value||'', achievedDate:'',
-      certCost:isCert?target:0, extra:isCert?{kind:'Certification'}:{},
+      certCost:isCert?target:0, extra:{},
       priority:'🟡 Medium', monthlySave:0, notes:'Created from a savings entry', subtasks:[] };
     DB.goals.push(g);
+    if(isCert) _certSyncFromGoal(g);   // also creates the Learning Log entry
     return g.id;
   }
   const id=+v; return DB.goals.some(g=>g.id===id) ? id : null;
@@ -13240,6 +13378,7 @@ function _applySavingToGoal(goalId, delta){
   } else if(target>0 && g.saved<target && before>=target && !isCert && (g.status||'').includes('Achieved')){
     g.status='🔄 In Progress'; g.achievedDate='';
   }
+  if(_isCertGoal(g)) _certSyncFromGoal(g);
   _persistGoals();
   return `${(+delta||0)>=0?'+':'−'}${fmtC(Math.abs(+delta||0),0)} → “${g.name}” (${g.progressPct}%)${note}`;
 }
@@ -13248,7 +13387,7 @@ function _applySavingToGoal(goalId, delta){
 // Defaults are fixed; anything you add is stored in DB.settings.customOpts and
 // appears in the dropdown (with a small "＋ Add / manage" panel under it).
 const _OPT_DEFAULTS = {
-  goal_cat:   ['🏠 Home','🚗 Personal','📚 Education','💰 Financial','🏋️ Health','✈️ Travel'],
+  goal_cat:   ['🏠 Home','🚗 Personal','📚 Education','🎓 Certification','💰 Financial','🏋️ Health','✈️ Travel'],
   learn_type: ['🎓 Course','📖 Book','🎙️ Podcast','📹 Video','🏅 Certification'],
   learn_cat:  ['💻 Tech','🔒 Security','💰 Finance','📚 General']
 };
@@ -13331,13 +13470,16 @@ function getCalendarEvents(){
     if(w.status==='purchased' && w.purchaseDate)
       out.push({date:w.purchaseDate, icon:'🛒', title:'Bought: '+w.name, src:'wishlist', id:w.id, page:'wishlist'});
   });
+  const _certLinked=new Set((DB.learning||[]).filter(l=>l.certId).map(l=>l.certId));   // linked certs show once, from the Learning Log
   (DB.goals||[]).forEach(g=>{
+    if(g.certId && _certLinked.has(g.certId)) return;
     if(g.status && g.status.includes('Achieved')){
       const d = g.achievedDate || g.due;
       if(d) out.push({date:d, icon:'🏆', title:'Goal achieved: '+g.name, src:'goal', id:g.id, page:'goals'});
     }
   });
   (DB.goals||[]).forEach(g=>{
+    if(g.certId && _certLinked.has(g.certId)) return;
     const ex=g.extra||{}, done=(g.status||'').includes('Achieved');
     if(ex.expiry)   out.push({date:ex.expiry,   icon:'⏰', title:'Expires: '+g.name, src:'goal', id:g.id, page:'goals'});
     if(ex.examDate && !done) out.push({date:ex.examDate, icon:'📝', title:'Exam: '+g.name, src:'goal', id:g.id, page:'goals'});
@@ -13415,7 +13557,7 @@ function calEvSetType(t){
   const so=document.getElementById('ce_sync_opts'), sw=document.getElementById('ce_sync_wrap');
   const cb=(id,lbl,chk)=>`<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="${id}" ${chk?'checked':''}/> ${lbl}</label>`;
   if(t==='special'){ so.innerHTML=cb('ce_s_goal','🎯 Also add as a Goal (achieved on this date)',false); sw.style.display=''; }
-  else if(t==='cert'){ so.innerHTML=cb('ce_s_goal','🎯 Add as achieved Goal',true)+cb('ce_s_study','📚 Add to Study (Learning Log)',true); sw.style.display=''; }
+  else if(t==='cert'){ so.innerHTML=cb('ce_s_goal','🎓 Add to Goals + Learning Log (kept in sync)',true); sw.style.display=''; }
   else if(t==='wishlist'){ so.innerHTML='<span style="color:var(--text3)">Marks the wishlist item as 🎉 Purchased on this date.</span>'; sw.style.display=''; }
   else { so.innerHTML='<span style="color:var(--text3)">Marks the goal as ✅ Achieved on this date.</span>'; sw.style.display=''; }
 }
@@ -13454,7 +13596,7 @@ function saveCalEvent(){
   }
   else if(t==='goal'){
     let g=pickId?DB.goals.find(x=>x.id===pickId):null;
-    if(g){ g.status='✅ Achieved'; g.achievedDate=date; g.progressPct=100; if(g.target) g.saved=g.target; if(_syncGoalCertLedger(g)==='added') extra=' · '+fmtC(g.certCost)+' logged to ledger'; }
+    if(g){ g.status='✅ Achieved'; g.achievedDate=date; g.progressPct=100; if(g.target) g.saved=g.target; if(_syncGoalCertLedger(g)==='added') extra=' · '+fmtC(g.certCost)+' logged to ledger'; _certSyncFromGoal(g); }
     else DB.goals.push(newGoal(title,'🚗 Personal'));
     _persistGoals(); msg='🏆 Goal marked achieved ✓'+extra;
     try{ renderGoals(); }catch(e){}
@@ -13462,18 +13604,20 @@ function saveCalEvent(){
   else if(t==='cert'){
     const issuer=document.getElementById('ce_issuer').value.trim();
     const expiry=document.getElementById('ce_expiry').value;
-    const wantGoal=checked('ce_s_goal'), wantStudy=checked('ce_s_study');
+    const wantCert=checked('ce_s_goal');
     const price=+document.getElementById('ce_amount').value||0;
-    let goalObj=null;
-    if(wantGoal){ goalObj=newGoal(title,'📚 Education',{certCost:price,extra:Object.assign({kind:'Certification'},issuer?{provider:issuer}:{},expiry?{expiry}:{})}); _syncGoalCertLedger(goalObj); DB.goals.push(goalObj); _persistGoals(); }
-    let studyTx=null;
-    if(price>0 && !wantGoal){ studyTx=_addSavingsTransaction(price,'Certification: '+title,{category:'📚 Education',tags:'certification',date,method:'💳 Card'}); }
-    if(wantStudy){
-      DB.learning.push({id:Date.now(),title,type:'🏅 Certification',author:issuer,cat:'💻 Tech',start:date,status:'✅ Completed',rating:'',rec:'Yes',takeaway:expiry?('Expires '+expiry):'',notes,certDate:date,certExpiry:expiry||'',certCost:goalObj?0:price,certTxId:studyTx||undefined});
+    if(wantCert){
+      const goalObj=newGoal(title,CERT_CAT,{target:price,saved:price,certCost:price,extra:Object.assign({},issuer?{provider:issuer}:{},expiry?{expiry}:{})});
+      _syncGoalCertLedger(goalObj);
+      DB.goals.push(goalObj);
+      _certSyncFromGoal(goalObj);          // creates the linked Learning Log entry
+      _persistGoals();
+      if(price>0) extra=' · '+fmtC(price)+' logged to ledger';
+    } else {
+      if(price>0){ _addSavingsTransaction(price,'Certification: '+title,{category:'📚 Education',tags:'certification',date,method:'💳 Card'}); extra=' · '+fmtC(price)+' logged to ledger'; }
+      DB.calendarEvents.push({id:Date.now(),date,title:'Certified: '+title,icon:'🎓',notes});
     }
-    if(price>0 && (goalObj||studyTx)) extra=' · '+fmtC(price)+' logged to ledger';
-    if(!wantStudy && !wantGoal){ DB.calendarEvents.push({id:Date.now(),date,title:'Certified: '+title,icon:'🎓',notes}); }
-    msg='🎓 Certification added'+(wantStudy&&wantGoal?' to Study + Goals':wantStudy?' to Study':wantGoal?' to Goals':'')+' ✓'+extra;
+    msg='🎓 Certification added'+(wantCert?' to Goals + Learning Log':'')+' ✓'+extra;
     try{ renderLearning(); }catch(e){}
     try{ renderGoals(); }catch(e){}
   }
@@ -13748,7 +13892,9 @@ function saveLearning(){
   });
   _LEARN_KEYS.forEach(k=>{ delete item[k]; });
   Object.assign(item, vals);
-  const _r = _syncLearningLedger(item);
+  let _r = null;
+  if(type==='🏅 Certification') _r = _certSyncFromLearning(item);
+  else { if(item.certId) _certDetachFromLearning(item); _r = _syncLearningLedger(item); }
   if(id){ const i=DB.learning.findIndex(x=>x.id===id); if(i>=0) DB.learning[i]=item; else DB.learning.push(item); }
   else DB.learning.push(item);
   saveDB(); closeModal('learningModal'); renderLearning(); try{ renderDashCalendar(); }catch(e){}
