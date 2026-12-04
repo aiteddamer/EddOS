@@ -6038,24 +6038,61 @@ function updateLeaveNotifications(showToast){
 // ── Smart Leave Planner ─────────────────────────────────────────────────────
 // Free days = weekends (per your policy) + national holidays + Islamic holidays
 // (estimated ones included and flagged, since the exact date is set by the moon).
-function _lpAvail(pos, months){
+function _lpBasis(){ const el = document.getElementById('lp_basis'); return el ? el.value : 'end'; }
+// Balance available + the search range, depending on the basis the user picked:
+//  current → today's balance only (no future accrual), leave anywhere in the span
+//  month   → today's balance + accrual until the chosen month, leave starts from that month
+//  end     → balance accrued by the end of the search span
+function _lpAvail(pos, months, basis, monthStr){
   const L = _lsLedger(pos);
   const today = _lsToday();
-  const endD = new Date(today); endD.setMonth(endD.getMonth() + months);
-  const b0 = L.bal(today), b1 = L.bal(endD);
-  const planned = L.items.reduce((a, it) => a + ((it.t > +today && it.t <= +endD) ? it.c : 0), 0);
-  return { L, today, endD, now:_lsR2(b0.balance), gain:_lsR2(b1.accrued - b0.accrued), planned:_lsR2(planned), end:_lsR2(b1.balance) };
+  const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate()+1);
+  const b0 = L.bal(today);
+  let from = tomorrow, balDate = today, endD, frozen = false, label = '';
+  if (basis === 'month' && monthStr && /^\d{4}-\d{2}$/.test(monthStr)) {
+    const ms = new Date(+monthStr.slice(0,4), +monthStr.slice(5,7)-1, 1, 12);
+    if (ms > tomorrow) { from = ms; balDate = new Date(ms); balDate.setDate(balDate.getDate()-1); }
+    label = ms.toLocaleDateString('en-GB', { month:'long', year:'numeric' });
+    endD = new Date(from); endD.setMonth(endD.getMonth() + months);
+  } else {
+    endD = new Date(today); endD.setMonth(endD.getMonth() + months);
+    if (basis === 'current') { frozen = true; balDate = today; }
+    else balDate = endD;
+  }
+  const b1 = L.bal(balDate);
+  const planned = L.items.reduce((a, it) => a + ((it.t > +today && it.t <= +balDate) ? it.c : 0), 0);
+  // "current only": nothing accrues, but every planned leave in the span still comes off
+  const plannedSpan = L.items.reduce((a, it) => a + ((it.t > +today && it.t <= +endD) ? it.c : 0), 0);
+  const gain = frozen ? 0 : b1.accrued - b0.accrued;
+  const avail = frozen ? (b0.balance - plannedSpan) : b1.balance;
+  return { L, today, from, endD, balDate, frozen, basis, label, now:_lsR2(b0.balance), gain:_lsR2(gain),
+           planned:_lsR2(frozen ? plannedSpan : planned), end:_lsR2(avail) };
+}
+function lpBasisChanged(){
+  const m = document.getElementById('lp_month'), b = _lpBasis();
+  if (m) m.style.display = b === 'month' ? '' : 'none';
+  ensureLeavePlanner();
 }
 function ensureLeavePlanner(){
   let el = document.getElementById('leavePlanner');
   if (!el) {
     const anchor = document.getElementById('leaveStats');
     if (!anchor) return;
+    const nm = new Date(); nm.setMonth(nm.getMonth()+1);
+    const defMonth = nm.getFullYear() + '-' + String(nm.getMonth()+1).padStart(2,'0');
     el = document.createElement('div'); el.id = 'leavePlanner'; el.className = 'settings-card'; el.style.marginBottom = '16px';
     el.innerHTML = `<div class="settings-title">✨ Smart Leave Planner</div>
       <div style="font-size:11px;color:var(--text3);margin-bottom:12px;font-family:'DM Mono',monospace">Finds the periods with the most days off for the fewest leave days. Free days = weekends + national holidays + Islamic holidays (estimated dates included and flagged 🕌~).</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <select class="form-input" id="lp_basis" onchange="lpBasisChanged()" style="width:auto">
+          <option value="current">Current balance only</option>
+          <option value="month">Balance until a month I choose</option>
+          <option value="end" selected>Balance by end of search period</option>
+        </select>
+        <input class="form-input" id="lp_month" type="month" value="${defMonth}" onchange="ensureLeavePlanner()" style="width:auto;display:none" title="Take the leave from this month"/>
+        <select class="form-input" id="lp_horizon" onchange="ensureLeavePlanner()" style="width:auto"><option value="3">Search 3 months</option><option value="6">Search 6 months</option><option value="12" selected>Search 12 months</option></select>
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-        <select class="form-input" id="lp_horizon" onchange="ensureLeavePlanner()" style="width:auto"><option value="3">Next 3 months</option><option value="6">Next 6 months</option><option value="12" selected>Next 12 months</option></select>
         <input class="form-input" id="lp_days" type="number" min="0.5" step="0.5" placeholder="Leave days" style="width:120px"/>
         <button class="btn-primary" onclick="lpSuggest('input')">Suggest</button>
         <button class="btn-sm" id="lp_balbtn" onclick="lpSuggest('balance')">Use my balance</button>
@@ -6067,18 +6104,21 @@ function ensureLeavePlanner(){
     const pos = getLeaveContextPos(new Date().getFullYear());
     if (pos && pos.start) {
       const months = +document.getElementById('lp_horizon').value || 12;
-      const av = _lpAvail(pos, months);
+      const basis = _lpBasis();
+      const av = _lpAvail(pos, months, basis, (document.getElementById('lp_month')||{}).value);
+      const n = Math.max(0, Math.floor(av.end*2)/2).toFixed(1);
       const b = document.getElementById('lp_balbtn');
-      if (b) b.textContent = `Use my ${months}-month balance (${Math.max(0, Math.floor(av.end*2)/2).toFixed(1)}d)`;
+      if (b) b.textContent = basis === 'current' ? `Use my current balance (${n}d)` : basis === 'month' ? `Use my balance by ${av.label||'that month'} (${n}d)` : `Use my ${months}-month balance (${n}d)`;
     }
   } catch(e){}
 }
-function _lpFind(pos, N, months, preferAffordable){
+function _lpFind(pos, N, av, preferAffordable){
   const Ls = _lsLedger(pos);              // real balance + real cost (estimated Islamic days = working days)
   const Lp = _lsLedger(pos, null, true);  // planning cost (estimated Islamic days = free)
   const today = _lsToday();
   const startD = new Date(today); startD.setDate(startD.getDate()+1);
-  const endD = new Date(today); endD.setMonth(endD.getMonth() + months);
+  const fromD = av.from, endD = av.endD;
+  const b0acc = Ls.bal(today).accrued;
   const busy = new Set();
   (getAllLeaveEntries() || []).forEach(e => {
     if (!e.startDate) return;
@@ -6089,14 +6129,20 @@ function _lpFind(pos, N, months, preferAffordable){
   const hc = {};
   const holOf = (d, s) => { const y = d.getFullYear(); if (!hc[y]) { try { hc[y] = getHolidaysForYear(y) || {}; } catch(e){ hc[y] = {}; } } const h = hc[y][s]; return (h && (h.type==='fixed'||h.type==='islamic'||h.type==='islamic-pending')) ? h : null; };
   const lim = new Date(endD); lim.setDate(lim.getDate()+45);
-  const days = []; let lastStartIdx = 0;
+  const days = []; let firstIdx = 0, lastStartIdx = 0;
   for (let d = new Date(startD); d <= lim; d.setDate(d.getDate()+1)) {
     const s = _lsFmt(d);
     days.push({ d:new Date(d), s, c:Lp.dayCost(d), cs:Ls.dayCost(d), busy:busy.has(s), h:holOf(d, s) });
+    if (d < fromD) firstIdx = days.length;       // first day the leave may start
     if (d <= endD) lastStartIdx = days.length - 1;
   }
+  // balance after taking `cost` days ending on day index j
+  const afterAt = (j, cost) => {
+    const bd = Ls.bal(days[j].d);
+    return _lsR2((av.frozen ? (b0acc - bd.taken) : bd.balance) - cost);   // frozen: no future accrual
+  };
   const cands = [], seen = new Set();
-  for (let i = 0; i <= lastStartIdx; i++) {
+  for (let i = firstIdx; i <= lastStartIdx; i++) {
     if (days[i].c <= 0 || days[i].busy) continue;
     let acc = 0, j = i, blocked = false;
     for (; j < days.length; j++) {
@@ -6105,34 +6151,65 @@ function _lpFind(pos, N, months, preferAffordable){
       if (acc >= N - 1e-9) break;
     }
     if (blocked || j >= days.length || acc < N - 1e-9 || acc > N + 0.5 + 1e-9) continue;
-    if (+days[j].d > +endD) continue;                       // leave must fit inside the chosen period
+    if (+days[j].d > +endD) continue;                       // leave must fit inside the search span
     let e = j; while (e+1 < days.length && days[e+1].c <= 0 && !days[e+1].busy) e++;
     let s = i; while (s-1 >= 0 && days[s-1].c <= 0 && !days[s-1].busy) s--;
-    const key = s + '-' + e; if (seen.has(key)) continue; seen.add(key);
-    const total = e - s + 1, cost = _lsR2(acc);
-    const after = _lsR2(Ls.bal(days[j].d).balance - cost);  // existing planned leave before this date is already deducted
-    cands.push({ s, e, i, j, total, cost, ratio: total/cost, after });
+    const pushCand = (s, e, i, j, cost, bridged, baseCost) => {
+      const key = s + '-' + e; if (seen.has(key)) return; seen.add(key);
+      const total = e - s + 1; cost = _lsR2(cost);
+      cands.push({ s, e, i, j, total, cost, ratio: total/cost, after: afterAt(j, cost), bridged, baseCost });
+    };
+    pushCand(s, e, i, j, acc, [], acc);
+    // 🌉 Bridge rule: holiday next to a LONE working day → add that day to the leave
+    const runHasHol = (idx, dir) => { for (let x = idx; x >= 0 && x < days.length && days[x].c <= 0; x += dir) if (days[x].h) return true; return false; };
+    let bi = i, bj = j, bs = s, be = e, bc = acc; const bridged = [];
+    for (let it = 0; it < 3; it++) {
+      let did = false;
+      const k = be + 1;
+      if (k + 1 < days.length && days[k].c > 0 && !days[k].busy && days[k+1].c <= 0 && !days[k+1].busy && +days[k].d <= +endD
+          && (runHasHol(be, -1) || runHasHol(k+1, 1))) {
+        bridged.push(days[k].s); bc += days[k].c; bj = k; be = k;
+        while (be+1 < days.length && days[be+1].c <= 0 && !days[be+1].busy) be++;
+        did = true;
+      }
+      const p = bs - 1;
+      if (p >= firstIdx && p - 1 >= 0 && days[p].c > 0 && !days[p].busy && days[p-1].c <= 0 && !days[p-1].busy
+          && (runHasHol(bs, 1) || runHasHol(p-1, -1))) {
+        bridged.push(days[p].s); bc += days[p].c; bi = p; bs = p;
+        while (bs-1 >= 0 && days[bs-1].c <= 0 && !days[bs-1].busy) bs--;
+        did = true;
+      }
+      if (!did) break;
+    }
+    if (bridged.length) pushCand(bs, be, bi, bj, bc, bridged, acc);
   }
   cands.sort((a,b) => (preferAffordable ? ((b.after>=0) - (a.after>=0)) : 0) || b.ratio - a.ratio || b.total - a.total || a.s - b.s);
   const picked = [];
   for (const c of cands) {
-    if (picked.length >= 5) break;
+    if (picked.length >= 8) break;
     if (picked.some(p => !(c.e < p.s || c.s > p.e))) continue;
     picked.push(c);
   }
-  return picked.map(c => {
+  const enriched = picked.map(c => {
     const rest = days.slice(c.s, c.e+1);
     const hols = rest.filter(x => x.h).map(x => ({ date:x.s, name:x.h.name, est:x.h.type === 'islamic-pending', saves:(Lp.weights[x.d.getDay()]||0) > 0 }));
     const holWorkDates = new Set(hols.filter(h => h.saves).map(h => h.date));
     const weekend = rest.filter(x => x.c <= 0 && !holWorkDates.has(x.s)).length;
     let strict = 0; for (let k = c.i; k <= c.j; k++) strict += days[k].cs;
     let affordFrom = null;
-    if (c.after < 0) affordFrom = _lsAffordableFrom(Ls, days[c.j].d, c.cost);
+    if (c.after < 0 && !av.frozen) affordFrom = _lsAffordableFrom(Ls, days[c.j].d, c.cost);
     return { rs:days[c.s].s, re:days[c.e].s, ls:days[c.i].s, le:days[c.j].s, cost:c.cost, total:c.total,
              hols:hols.filter(h => h.saves), weekend, after:c.after,
              affordFrom: affordFrom ? _lsFmt(affordFrom) : null,
-             estCount: hols.filter(h => h.saves && h.est).length, strictCost:_lsR2(strict) };
+             estCount: hols.filter(h => h.saves && h.est).length, strictCost:_lsR2(strict),
+             bridged:c.bridged || [], baseCost:_lsR2(c.baseCost), ratio:c.ratio };
   });
+  // Only keep periods that DESERVE to be chosen (holiday/bridge + within ~12% of the best value), max 3
+  const pool = preferAffordable && enriched.some(r => r.after >= 0) ? enriched.filter(r => r.after >= 0) : enriched;
+  const maxRatio = Math.max(...pool.map(r => r.ratio));
+  let best = enriched.filter(r => (r.hols.length || r.bridged.length) && r.ratio >= maxRatio * 0.88 && (!preferAffordable || r.after >= 0 || !pool.some(p => p.after >= 0)));
+  if (!best.length && enriched.length) best = [enriched[0]];
+  return best.slice(0, 3);
 }
 function lpSuggest(mode){
   const out = document.getElementById('lpResults'); if (!out) return;
@@ -6140,30 +6217,38 @@ function lpSuggest(mode){
   const pos = getLeaveContextPos(new Date().getFullYear());
   if (!pos || !pos.start) { out.innerHTML = note('No active position found. Add your job (with integration date) in Career first.'); return; }
   const months = +document.getElementById('lp_horizon').value || 12;
-  const av = _lpAvail(pos, months);
+  const basis = _lpBasis();
+  const monthVal = (document.getElementById('lp_month') || {}).value;
+  const av = _lpAvail(pos, months, basis, monthVal);
   const inp = document.getElementById('lp_days');
-  const summary = `<div style="font-size:11px;color:var(--text2);margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--surface2);font-family:'DM Mono',monospace;line-height:1.5">Balance now <b>${av.now.toFixed(1)}d</b> + <b>${av.gain.toFixed(1)}d</b> accrued by ${_lsNice(av.endD, true)} − <b>${av.planned.toFixed(1)}d</b> already planned = <b style="color:var(--accent)">${av.end.toFixed(1)}d</b> available</div>`;
+  const sum = (html) => `<div style="font-size:11px;color:var(--text2);margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--surface2);font-family:'DM Mono',monospace;line-height:1.5">${html}</div>`;
+  let summary;
+  if (basis === 'current') summary = sum(`Current balance only: <b>${av.now.toFixed(1)}d</b> − <b>${av.planned.toFixed(1)}d</b> already planned = <b style="color:var(--accent)">${av.end.toFixed(1)}d</b> available · no future accrual counted`);
+  else if (basis === 'month') summary = sum(`Balance now <b>${av.now.toFixed(1)}d</b> + <b>${av.gain.toFixed(1)}d</b> accrued until ${_lsNice(av.balDate, true)} − <b>${av.planned.toFixed(1)}d</b> planned before then = <b style="color:var(--accent)">${av.end.toFixed(1)}d</b> available · leave taken from ${_lsNice(av.from, true)}`);
+  else summary = sum(`Balance now <b>${av.now.toFixed(1)}d</b> + <b>${av.gain.toFixed(1)}d</b> accrued by ${_lsNice(av.endD, true)} − <b>${av.planned.toFixed(1)}d</b> already planned = <b style="color:var(--accent)">${av.end.toFixed(1)}d</b> available`);
   let N;
   if (mode === 'balance') {
     N = Math.floor(Math.max(0, av.end) * 2) / 2;
-    if (N <= 0) { out.innerHTML = summary + note(`Nothing left to spend in the next ${months} months once your planned leave is counted.`); return; }
+    if (N <= 0) { out.innerHTML = summary + note(basis === 'current' ? 'Your current balance is fully used by planned leave, so there is nothing to spend.' : `Nothing left to spend once your planned leave is counted. Try a later month or a longer period.`); return; }
     inp.value = N;
   } else {
     N = parseFloat(inp.value);
     if (!(N > 0)) { out.innerHTML = note('Enter a number of leave days (e.g. 9).'); return; }
   }
   if (N > 60) { out.innerHTML = note('Please enter 60 days or fewer.'); return; }
-  const res = _lpFind(pos, N, months, mode === 'balance');
+  const res = _lpFind(pos, N, av, mode === 'balance');
   window._lpRes = res;
-  if (!res.length) { out.innerHTML = summary + note(`No free slot found for ${N} leave days in the next ${months} months (planned leave may be in the way). Try a longer period.`); return; }
-  out.innerHTML = summary + `<div style="font-size:11px;color:var(--text3);margin-bottom:8px;font-family:'DM Mono',monospace">Best periods for ${N} leave day${N!==1?'s':''}${mode==='balance'?' · affordable ones first':''}</div>` +
+  if (!res.length) { out.innerHTML = summary + note(`No free slot found for ${N} leave days between ${_lsNice(av.from, true)} and ${_lsNice(av.endD, true)} (planned leave may be in the way). Try a longer period.`); return; }
+  out.innerHTML = summary + `<div style="font-size:11px;color:var(--text3);margin-bottom:8px;font-family:'DM Mono',monospace">Top pick${res.length>1?'s':''} for ${N} leave day${N!==1?'s':''} · only the best-value periods are shown${mode==='balance'?' (affordable first)':''}</div>` +
     res.map((r, i) => {
       const ok = r.after >= 0;
       const rs = _lsParse(r.rs), re = _lsParse(r.re), ls = _lsParse(r.ls), le = _lsParse(r.le);
       const saved = _lsR2(r.total - r.cost);
       const holTxt = r.hols.map(h => `${_lsNice(_lsParse(h.date))} ${_lsEsc(h.name)}${h.est ? ' 🕌~' : ''}`).join(' · ');
-      const bal = ok ? `✓ Balance after this leave: ${r.after.toFixed(1)}d`
+      const bal = ok ? `✓ Balance after this leave: ${r.after.toFixed(1)}d${av.frozen ? ' (current balance only)' : ''}`
+        : av.frozen ? `⚠️ Not enough with your current balance: short by ${(-r.after).toFixed(1)}d. Choose a later month so more leave accrues.`
         : `⚠️ You'd be short by ${(-r.after).toFixed(1)}d (balance ${r.after.toFixed(1)}d at the end). ${r.affordFrom ? 'You\'ll have enough from <b>' + _lsNice(_lsParse(r.affordFrom), true) + '</b>.' : 'Not affordable within 3 years.'}`;
+      const bridge = r.bridged.length ? `<div style="font-size:11px;margin-top:6px;color:var(--accent2)">🌉 Bridge: ${r.bridged.map(d => _lsNice(_lsParse(d))).join(' + ')} added (+${_lsR2(r.cost - r.baseCost)}d) so you don't go back for a single working day next to a holiday or weekend.</div>` : '';
       const est = r.estCount > 0 ? `<div style="font-size:11px;margin-top:6px;color:var(--accent3)">🕌~ ${r.estCount} estimated Islamic holiday${r.estCount>1?'s':''} counted as free. Dates can move by a day. If not confirmed, this leave costs ${r.strictCost}d instead of ${r.cost}d.</div>` : '';
       return `<div style="border:1px solid ${i===0?'var(--accent)':'var(--border)'};border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--surface2)">
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
@@ -6171,7 +6256,7 @@ function lpSuggest(mode){
           <div style="font-family:'DM Mono',monospace;font-size:11px;color:var(--accent2);font-weight:700">${r.total} days off for ${r.cost} leave day${r.cost!==1?'s':''}</div>
         </div>
         <div style="font-size:11px;color:var(--text2);margin-top:6px">📝 Take leave ${_lsNice(ls)} → ${_lsNice(le)} (${r.cost}d) · you save <b>${saved}</b> day${saved!==1?'s':''}</div>
-        <div style="font-size:11px;color:var(--text2);margin-top:4px">🛋️ Free: ${r.weekend} weekend day${r.weekend!==1?'s':''}${r.hols.length?' + 🎉 '+holTxt:''}</div>${est}
+        <div style="font-size:11px;color:var(--text2);margin-top:4px">🛋️ Free: ${r.weekend} weekend day${r.weekend!==1?'s':''}${r.hols.length?' + 🎉 '+holTxt:''}</div>${bridge}${est}
         <div style="font-size:11px;margin-top:6px;color:${ok?'var(--surplus)':'var(--deficit)'}">${bal}</div>
         <button class="btn-sm" style="margin-top:8px" onclick="lpLog(${i})">➕ Log this leave</button></div>`;
     }).join('');
