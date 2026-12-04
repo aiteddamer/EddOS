@@ -5818,49 +5818,302 @@ function getLeaveYear() {
   return activeYear === 'all' ? new Date().getFullYear() : +activeYear;
 }
 
-function leaveBalance(){
-  const s = DB.settings;
-  const today = new Date();
-  const pos = getActiveCareerPos();
-  const accrual = getPolicyAccrual(pos);
-  // Use the active job's start date
-  const startStr = (pos && pos.start) ? pos.start : (s.leaveStart || new Date().toISOString().slice(0,10));
-  const jobStart = new Date(startStr);
-
-  // Accrued: count only COMPLETED months (not the current in-progress month)
-  const completedMonths = Math.max(0,
-    (today.getFullYear() - jobStart.getFullYear()) * 12 +
-    (today.getMonth() - jobStart.getMonth())
-  );
-  const totalAccrued = completedMonths * accrual;
-
-  // Taken: sum bonusMonths.conge across ALL years since job start.
-  // bonusMonths.conge = actual working days of leave used per month (the ground truth).
-  let totalTaken = 0;
-  const allBonusMonths = [];
-  if (_mirror.years) {
-    Object.values(_mirror.years).forEach(yrData => {
-      if (yrData && yrData.bonusMonths) allBonusMonths.push(...yrData.bonusMonths);
-    });
+// ═══════════════════════════════════════════════════════════════════════════
+// UNIFIED LEAVE ENGINE  (LEAVE-ENGINE-START)
+// One source of truth for: Dashboard card, Leave Tracker, Log-Leave modal,
+// notifications and the Smart Leave Planner.
+//  • Accrual starts at the integration anchor (anniversary day, each month).
+//  • Leave is deducted DAY BY DAY: a leave day counts as soon as it has started
+//    (today included). Days after today are "planned" and only projected.
+// ═══════════════════════════════════════════════════════════════════════════
+function _lsParse(s){
+  const m = String(s||'').slice(0,10).split('-');
+  if (m.length === 3 && !isNaN(+m[0])) return new Date(+m[0], +m[1]-1, +m[2], 12);
+  const d = new Date(s); return isNaN(d) ? d : new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12);
+}
+function _lsFmt(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function _lsToday(){ const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate(), 12); }
+function _lsNice(d, withYear){
+  return d.toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', year: withYear ? 'numeric' : undefined });
+}
+function _lsEsc(x){ return String(x==null?'':x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function _lsR2(n){ return Math.round(n*100)/100; }
+// First accrual: joined on the 1st → that day; otherwise same day next month
+function _lsAnchor(start){
+  const d = start.getDate();
+  if (d === 1) return new Date(start.getFullYear(), start.getMonth(), 1, 12);
+  return new Date(start.getFullYear(), start.getMonth()+1, d, 12);
+}
+// Number of monthly accruals that have fired between the anchor and `at` (or job end)
+function _lsAccruedMonths(anchor, jobEnd, at){
+  if (!anchor) return 0;
+  const cap = (jobEnd && jobEnd < at) ? jobEnd : at;
+  if (anchor > cap) return 0;
+  let months = 0;
+  let scan = new Date(anchor.getFullYear(), anchor.getMonth(), 1, 12);
+  const ad = anchor.getDate();
+  while (scan <= cap) {
+    const lastDay = new Date(scan.getFullYear(), scan.getMonth()+1, 0, 12);
+    const ann = new Date(scan.getFullYear(), scan.getMonth(), Math.min(ad, lastDay.getDate()), 12);
+    const isLast = jobEnd && jobEnd >= scan && jobEnd <= lastDay;
+    if (cap >= ann || isLast) months++;
+    scan = new Date(scan.getFullYear(), scan.getMonth()+1, 1, 12);
   }
-  if (DB.bonusMonths) allBonusMonths.push(...DB.bonusMonths);
-
-  // Deduplicate by month label, keep last value (mirrors may overlap with DB)
-  const bmMap = new Map();
-  allBonusMonths.forEach(bm => { if (bm.month) bmMap.set(bm.month, bm); });
-
-  bmMap.forEach(bm => {
-    // Only count months on or after job start
-    const parts = bm.month.split(' ');
-    if (parts.length < 2) return;
-    const bmDate = new Date(+parts[1], MO_NAMES.indexOf(parts[0]), 1);
-    if (bmDate >= new Date(jobStart.getFullYear(), jobStart.getMonth(), 1)) {
-      totalTaken += +(bm.conge || 0);
+  return months;
+}
+// Ledger = every leave DAY that costs balance (public holidays & rest days cost 0)
+function _lsLedger(pos, excludeId){
+  const weights = getPolicyWeights(pos), accrual = getPolicyAccrual(pos);
+  const start = _lsParse(pos.start);
+  const end = pos.end ? _lsParse(pos.end) : null;
+  const anchor = _lsAnchor(start);
+  const hc = {};
+  const dayCost = d => {
+    const yr = d.getFullYear();
+    if (!hc[yr]) { try { hc[yr] = getHolidaysForYear(yr) || {}; } catch(e){ hc[yr] = {}; } }
+    const h = hc[yr][_lsFmt(d)];
+    if (h && (h.type === 'fixed' || h.type === 'islamic')) return 0;
+    return weights[d.getDay()] || 0;
+  };
+  const items = [];
+  (getAllLeaveEntries() || []).forEach(e => {
+    if (e.type === 'Sick Day') return;
+    if (excludeId != null && excludeId !== '' && String(e.id) === String(excludeId)) return;
+    if (e.startDate) {
+      const s = _lsParse(e.startDate), en = _lsParse(e.endDate || e.startDate);
+      if (isNaN(s) || isNaN(en) || s < anchor || (end && s > end)) return;
+      for (let d = new Date(s); d <= en; d.setDate(d.getDate()+1)) {
+        const c = dayCost(d);
+        if (c > 0) items.push({ t: +d, c });
+      }
+    } else if (e.month) {
+      const p = String(e.month).split(' ');
+      const idx = MO_NAMES.indexOf(p[0]);
+      if (idx < 0) return;
+      const ref = new Date(+p[1], idx, 1, 12);
+      if (ref < anchor || (end && ref > end)) return;
+      const days = +e.days || 0;
+      if (days > 0) items.push({ t: +ref, c: days });
     }
   });
-
-  return totalAccrued - totalTaken;
+  const bal = date => {
+    const months = _lsAccruedMonths(anchor, end, date);
+    let taken = 0; const t = +date;
+    items.forEach(it => { if (it.t <= t) taken += it.c; });
+    return { months, accrued: months*accrual, taken, balance: months*accrual - taken };
+  };
+  return { weights, accrual, anchor, end, start, items, dayCost, bal };
 }
+function computeLeaveStatus(pos, atDate){
+  pos = pos || getLeaveContextPos(new Date().getFullYear());
+  const out = { ok:false, accrued:0, taken:0, planned:0, balance:0, projected:0, months:0, accrual:0 };
+  if (!pos || !pos.start) return out;
+  const L = _lsLedger(pos);
+  const today = atDate || _lsToday();
+  const b = L.bal(today);
+  const planned = L.items.reduce((a, it) => a + (it.t > +today ? it.c : 0), 0);
+  return { ok:true, accrued:_lsR2(b.accrued), taken:_lsR2(b.taken), planned:_lsR2(planned),
+           balance:_lsR2(b.balance), projected:_lsR2(b.balance - planned), months:b.months, accrual:L.accrual, ledger:L };
+}
+// Dashboard "Leave Balance" now uses the exact same engine as the Leave Tracker
+function leaveBalance(){
+  try { const st = computeLeaveStatus(getLeaveContextPos(new Date().getFullYear())); return st.ok ? st.balance : 0; }
+  catch(e){ return 0; }
+}
+function leaveKpiSub(){
+  try {
+    const st = computeLeaveStatus(getLeaveContextPos(new Date().getFullYear()));
+    if (!st.ok) return 'no active job';
+    if (st.planned > 0) return `${st.planned.toFixed(1)}d planned → ${st.projected.toFixed(1)}d`;
+    return `${st.taken.toFixed(1)}d taken · ${st.accrued.toFixed(1)}d accrued`;
+  } catch(e){ return ''; }
+}
+// First date (≥ from) on which balance minus `need` is ≥ 0, or null
+function _lsAffordableFrom(L, from, need){
+  const d = new Date(from);
+  for (let i = 0; i < 1100; i++) {
+    if (L.bal(d).balance - need >= -1e-9) return new Date(d);
+    d.setDate(d.getDate()+1);
+  }
+  return null;
+}
+
+// ── Notifications (dashboard banner + sidebar badge) ────────────────────────
+function updateLeaveNotifications(){
+  let box = document.getElementById('leaveNoticeDash');
+  if (!box) {
+    const grid = document.getElementById('kpiGrid');
+    if (grid && grid.parentNode) { box = document.createElement('div'); box.id = 'leaveNoticeDash'; grid.parentNode.insertBefore(box, grid); }
+  }
+  const nav = document.querySelector('.nav-item[onclick*="\'leave\'"]');
+  let badge = document.getElementById('leaveNavBadge');
+  if (!badge && nav) { badge = document.createElement('span'); badge.className = 'badge'; badge.id = 'leaveNavBadge'; badge.style.display = 'none'; nav.appendChild(badge); }
+  const clear = () => { if (box) box.innerHTML = ''; if (badge) badge.style.display = 'none'; };
+  const pos = getLeaveContextPos(new Date().getFullYear());
+  const today = _lsToday(), t0 = +today;
+  const entries = (getAllLeaveEntries() || [])
+    .filter(e => e.startDate && e.type !== 'Sick Day')
+    .map(e => ({ e, s:_lsParse(e.startDate), en:_lsParse(e.endDate || e.startDate) }))
+    .filter(x => !isNaN(x.s) && !isNaN(x.en) && +x.en >= t0)
+    .sort((a,b) => a.s - b.s);
+  if (!entries.length) return clear();
+  const st = pos ? computeLeaveStatus(pos) : null;
+  const L = st && st.ok ? st.ledger : null;
+  const cur = entries.find(x => +x.s <= t0);
+  const upc = entries.filter(x => +x.s > t0).slice(0, 3);
+  const rows = []; let urgent = false;
+  if (cur) {
+    urgent = true;
+    let back = new Date(cur.en); back.setDate(back.getDate()+1);
+    if (L) for (let i = 0; i < 30 && L.dayCost(back) <= 0; i++) back.setDate(back.getDate()+1);
+    const left = Math.round((cur.en - today)/864e5);
+    rows.push(`<div style="font-size:12px;margin-bottom:4px">🌴 <b>You're on leave</b> · until ${_lsNice(cur.en)} · back on <b>${_lsNice(back)}</b>${left>0?` · ${left} day${left>1?'s':''} left`:' · last day today'}</div>`);
+  }
+  upc.forEach(x => {
+    const inDays = Math.round((x.s - today)/864e5);
+    if (inDays <= 3) urgent = true;
+    const cost = L ? calcLeaveCostWeighted(_lsFmt(x.s), _lsFmt(x.en), L.weights) : 0;
+    const after = L ? _lsR2(L.bal(x.en).balance) : null;
+    const warn = after !== null && after < 0;
+    rows.push(`<div style="font-size:12px;margin-bottom:4px">🔜 <b>${inDays===1?'Leave starts tomorrow':'Leave in '+inDays+' days'}</b> · ${_lsNice(x.s)} → ${_lsNice(x.en)}${L?` · ${cost}d`:''}${after!==null?` · <span style="color:${warn?'var(--deficit)':'var(--text2)'}">balance after: ${after.toFixed(1)}d${warn?' ⚠️ not enough':''}</span>`:''}</div>`);
+  });
+  const col = urgent ? 'var(--accent3-rgb)' : 'var(--accent2-rgb)';
+  if (box) box.innerHTML = `<div style="margin-bottom:16px;padding:12px 16px;border-radius:12px;background:rgba(${col},0.08);border:1px solid rgba(${col},0.3);display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <div style="flex:1;min-width:220px">${rows.join('')}</div>
+    <button onclick="typeof showPage==='function'&&showPage('leave')" style="padding:6px 14px;background:rgba(${col},0.15);border:1px solid rgba(${col},0.4);color:var(--text);border-radius:6px;cursor:pointer;font-size:11px">Leave Tracker →</button></div>`;
+  if (badge) {
+    if (cur) { badge.textContent = 'ON'; badge.style.display = ''; }
+    else if (upc.length) { const d = Math.round((upc[0].s - today)/864e5); if (d <= 14) { badge.textContent = d + 'd'; badge.style.display = ''; } else badge.style.display = 'none'; }
+    else badge.style.display = 'none';
+  }
+}
+
+// ── Smart Leave Planner ─────────────────────────────────────────────────────
+function ensureLeavePlanner(){
+  let el = document.getElementById('leavePlanner');
+  if (!el) {
+    const anchor = document.getElementById('leaveStats');
+    if (!anchor) return;
+    el = document.createElement('div'); el.id = 'leavePlanner'; el.className = 'settings-card'; el.style.marginBottom = '16px';
+    el.innerHTML = `<div class="settings-title">✨ Smart Leave Planner</div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:12px;font-family:'DM Mono',monospace">Finds the best periods to take leave: the most days off for the fewest leave days (weekends and public / Islamic holidays are free).</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        <input class="form-input" id="lp_days" type="number" min="0.5" step="0.5" placeholder="Leave days" style="width:120px"/>
+        <select class="form-input" id="lp_horizon" style="width:auto"><option value="3">Next 3 months</option><option value="6">Next 6 months</option><option value="12" selected>Next 12 months</option></select>
+        <button class="btn-primary" onclick="lpSuggest('input')">Suggest</button>
+        <button class="btn-sm" id="lp_balbtn" onclick="lpSuggest('balance')">Use my balance</button>
+      </div>
+      <div id="lpResults"></div>`;
+    anchor.parentNode.insertBefore(el, anchor.nextSibling);
+  }
+  try {
+    const st = computeLeaveStatus(getLeaveContextPos(new Date().getFullYear()));
+    const b = document.getElementById('lp_balbtn');
+    if (b && st.ok) b.textContent = `Use my balance (${Math.max(0, st.projected).toFixed(1)}d)`;
+  } catch(e){}
+}
+function _lpFind(pos, N, months){
+  const L = _lsLedger(pos);
+  const today = _lsToday();
+  const startD = new Date(today); startD.setDate(startD.getDate()+1);
+  const endD = new Date(today); endD.setMonth(endD.getMonth() + months);
+  const busy = new Set();
+  (getAllLeaveEntries() || []).forEach(e => {
+    if (!e.startDate) return;
+    const s = _lsParse(e.startDate), en = _lsParse(e.endDate || e.startDate);
+    if (isNaN(s) || isNaN(en)) return;
+    for (let d = new Date(s); d <= en; d.setDate(d.getDate()+1)) busy.add(_lsFmt(d));
+  });
+  const lim = new Date(endD); lim.setDate(lim.getDate()+45);
+  const days = []; let lastStartIdx = 0;
+  for (let d = new Date(startD); d <= lim; d.setDate(d.getDate()+1)) {
+    const s = _lsFmt(d);
+    days.push({ d:new Date(d), s, c:L.dayCost(d), busy:busy.has(s) });
+    if (d <= endD) lastStartIdx = days.length - 1;
+  }
+  const cands = [], seen = new Set();
+  for (let i = 0; i <= lastStartIdx; i++) {
+    if (days[i].c <= 0 || days[i].busy) continue;
+    let acc = 0, j = i, blocked = false;
+    for (; j < days.length; j++) {
+      if (days[j].busy) { blocked = true; break; }
+      acc += days[j].c;
+      if (acc >= N - 1e-9) break;
+    }
+    if (blocked || j >= days.length || acc < N - 1e-9 || acc > N + 0.5 + 1e-9) continue;
+    let e = j; while (e+1 < days.length && days[e+1].c <= 0 && !days[e+1].busy) e++;
+    let s = i; while (s-1 >= 0 && days[s-1].c <= 0 && !days[s-1].busy) s--;
+    const key = s + '-' + e; if (seen.has(key)) continue; seen.add(key);
+    const total = e - s + 1, cost = _lsR2(acc);
+    cands.push({ s, e, i, j, total, cost, ratio: total/cost });
+  }
+  cands.sort((a,b) => b.ratio - a.ratio || b.total - a.total || a.s - b.s);
+  const picked = [];
+  for (const c of cands) {
+    if (picked.length >= 5) break;
+    if (picked.some(p => !(c.e < p.s || c.s > p.e))) continue;
+    picked.push(c);
+  }
+  return picked.map(c => {
+    const rest = days.slice(c.s, c.e+1);
+    const holNames = [];
+    rest.forEach(x => { const h = (getHolidaysForYear(x.d.getFullYear())||{})[x.s]; if (h && (h.type==='fixed'||h.type==='islamic'||h.type==='islamic-pending') && holNames.indexOf(h.name) < 0) holNames.push(h.name + (h.type==='islamic-pending'?' (est.)':'')); });
+    const after = _lsR2(L.bal(days[c.j].d).balance - c.cost);
+    let affordFrom = null;
+    if (after < 0) affordFrom = _lsAffordableFrom(L, days[c.j].d, c.cost);
+    return { rs:_lsFmt(days[c.s].d), re:_lsFmt(days[c.e].d), ls:days[c.i].s, le:days[c.j].s,
+             cost:c.cost, total:c.total, free:rest.filter(x => x.c <= 0).length, hols:holNames, after,
+             affordFrom: affordFrom ? _lsFmt(affordFrom) : null };
+  });
+}
+function lpSuggest(mode){
+  const out = document.getElementById('lpResults'); if (!out) return;
+  const note = (t, col) => `<div style="font-size:12px;padding:10px 12px;border-radius:8px;background:var(--surface2);color:${col||'var(--text2)'}">${t}</div>`;
+  const pos = getLeaveContextPos(new Date().getFullYear());
+  if (!pos || !pos.start) { out.innerHTML = note('No active position found. Add your job (with integration date) in Career first.'); return; }
+  const st = computeLeaveStatus(pos);
+  const inp = document.getElementById('lp_days');
+  let N;
+  if (mode === 'balance') {
+    N = Math.floor(Math.max(0, st.projected) * 2) / 2;
+    if (N <= 0) { out.innerHTML = note(`Your projected balance is ${st.projected.toFixed(1)} days, so there is nothing to spend yet. Enter a number of days to see when you could afford them.`); return; }
+    inp.value = N;
+  } else {
+    N = parseFloat(inp.value);
+    if (!(N > 0)) { out.innerHTML = note('Enter a number of leave days (e.g. 5).'); return; }
+  }
+  if (N > 60) { out.innerHTML = note('Please enter 60 days or fewer.'); return; }
+  const months = +document.getElementById('lp_horizon').value || 12;
+  const res = _lpFind(pos, N, months);
+  window._lpRes = res;
+  if (!res.length) { out.innerHTML = note(`No free slot found for ${N} leave days in the next ${months} months (existing leave may be in the way). Try a longer horizon.`); return; }
+  out.innerHTML = `<div style="font-size:11px;color:var(--text3);margin-bottom:8px;font-family:'DM Mono',monospace">Best periods for ${N} leave day${N!==1?'s':''} · current balance ${st.balance.toFixed(1)}d${st.planned>0?` · ${st.planned.toFixed(1)}d already planned`:''}</div>` +
+    res.map((r, i) => {
+      const ok = r.after >= 0;
+      const rs = _lsParse(r.rs), re = _lsParse(r.re), ls = _lsParse(r.ls), le = _lsParse(r.le);
+      const warn = ok ? `✓ Balance after this leave: ${r.after.toFixed(1)}d`
+        : `⚠️ You'd be short by ${(-r.after).toFixed(1)}d (balance ${r.after.toFixed(1)}d at the end). ${r.affordFrom ? 'You\'ll have enough from <b>' + _lsNice(_lsParse(r.affordFrom), true) + '</b>.' : 'Not affordable within 3 years.'}`;
+      return `<div style="border:1px solid ${i===0?'var(--accent)':'var(--border)'};border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--surface2)">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
+          <div style="font-weight:700;font-size:13px">${i===0?'⭐ ':''}${_lsNice(rs)} → ${_lsNice(re, true)}</div>
+          <div style="font-family:'DM Mono',monospace;font-size:11px;color:var(--accent2);font-weight:700">${r.total} days off for ${r.cost} leave day${r.cost!==1?'s':''}</div>
+        </div>
+        <div style="font-size:11px;color:var(--text2);margin-top:6px">📝 Take leave ${_lsNice(ls)} → ${_lsNice(le)} · 🛋️ ${r.free} free day${r.free!==1?'s':''} (weekends / holidays)${r.hols.length?' · 🎉 '+_lsEsc(r.hols.join(', ')):''}</div>
+        <div style="font-size:11px;margin-top:6px;color:${ok?'var(--surplus)':'var(--deficit)'}">${warn}</div>
+        <button class="btn-sm" style="margin-top:8px" onclick="lpLog(${i})">➕ Log this leave</button></div>`;
+    }).join('');
+}
+function lpLog(i){
+  const r = (window._lpRes || [])[i]; if (!r) return;
+  openLeaveModal();
+  document.getElementById('leave_start_date').value = r.ls;
+  document.getElementById('leave_end_date').value = r.le;
+  document.getElementById('leave_note').value = 'Planned with Smart Planner';
+  previewLeaveDays();
+}
+try { if (!window._leaveNoticeTimer) window._leaveNoticeTimer = setInterval(() => { try { updateLeaveNotifications(); } catch(e){} }, 300000); } catch(e){}
+// (LEAVE-ENGINE-END)
+
 function activeGoals(){ return DB.goals.filter(g=>g.status==='🔄 In Progress').length; }
 // ── All-time cumulative cash savings (income − expenses, across every year ever tracked) ──
 // Money moved into the "💰 Savings" category is NOT subtracted — it's still yours (just parked),
@@ -5938,6 +6191,7 @@ function trueActiveSubs(){
 // ─── DASHBOARD ──────────────────────────────────────────────────────────────
 let cashChart, catChart;
 function renderDashboard(){
+  try{ updateLeaveNotifications(); }catch(e){ console.warn('leave notice', e); }
   updatePerfIndicator();
   renderBankWalletPanel();
   const today = new Date();
@@ -6030,7 +6284,7 @@ function renderDashboard(){
       { label:'Total Saving',        val:fmtC(yearSav),           sub:`${savMonthSub} · avg ${fmtC(yearSav/numYears)}/yr`,    icon:'💰', color:'var(--accent3)', cls:'' },
       { label:'Avg Monthly Net',     val:fmtC(avgMonthNet),       sub:`Avg income/mo: ${fmtC(yearInc/(numYears*12))}`,                                      icon:'🔭', color:avgMonthNet>=0?'var(--surplus)':'var(--deficit)', cls:avgMonthNet>=0?'positive':'negative' },
       { label:'Total Debt',          val:fmtC(td),                sub:`${DB.loans.filter(l=>l.name).length} active loans`,                                  icon:'💳', color:'var(--danger)',   cls:td>0?'negative':'' },
-      { label:'Leave Balance',       val:lb.toFixed(1)+' days',   sub:`since ${getActiveCareerPos()?.start?.slice(0,7) || 'job start'}`,                                                  icon:'🌴', color:lb>=5?'var(--accent2)':lb>=0?'var(--warn)':'var(--deficit)' },
+      { label:'Leave Balance',       val:lb.toFixed(1)+' days',   sub:leaveKpiSub(),                                                  icon:'🌴', color:lb>=5?'var(--accent2)':lb>=0?'var(--warn)':'var(--deficit)' },
       { label:'Active Goals',        val:ag,                      sub:`${DB.goals.filter(g=>g.status==='✅ Achieved').length} achieved`,                     icon:'🎯', color:'var(--accent3)' },
       { label:'Active Subs',         val:as,                      sub:`${fmtMAD(trueActiveSubs().filter(s=>s.tier!=='free').reduce((a,s)=>a+(+s.amount||0),0))} MAD/mo`, icon:'🔄', color:'var(--accent2)' },
       { label:'Net Worth',           val:fmtC(nw),                sub:`Assets: ${fmtC(totalAssets)} · Saved: ${fmtC(cumSaved)} · Debt: ${fmtC(td)}`,        icon:'📈', color:nw>=0?'var(--accent)':'var(--deficit)',    cls:nw>0?'positive':'negative' },
@@ -6044,7 +6298,7 @@ function renderDashboard(){
       { label: isCurrentYear ? 'Daily Burn Rate' : `${yearLabel} Avg/Month`, val: isCurrentYear ? fmtC(dailyBurn) : fmtC(yearExp/12), sub: isCurrentYear ? `${today.getDate()} days elapsed this month` : `Avg monthly expenses ${yearLabel}`, icon:'🔥', color:'var(--warn)', cls:'' },
       { label:'Total Saving',      val:fmtC(yearSav),  sub:`${savMonthSub} · ${yearLabel} total`,                           icon:'💰', color:'var(--accent3)',                          cls:'' },
       { label:'Total Debt',        val:fmtC(td),       sub:`${DB.loans.filter(l=>l.name).length} active loans`,             icon:'💳', color:'var(--danger)',                           cls:td>0?'negative':'' },
-      { label:`Leave Balance`,     val:lb.toFixed(1)+' days', sub:`since ${getActiveCareerPos()?.start?.slice(0,7) || 'job start'}`,                     icon:'🌴', color:lb>=5?'var(--accent2)':lb>=0?'var(--warn)':'var(--deficit)' },
+      { label:`Leave Balance`,     val:lb.toFixed(1)+' days', sub:leaveKpiSub(),                     icon:'🌴', color:lb>=5?'var(--accent2)':lb>=0?'var(--warn)':'var(--deficit)' },
       { label:'Active Goals',      val:ag,             sub:`${DB.goals.filter(g=>g.status==='✅ Achieved').length} achieved`,icon:'🎯', color:'var(--accent3)' },
       { label:'Active Subs',       val:as,             sub:`${fmtMAD(trueActiveSubs().filter(s=>s.tier!=='free').reduce((a,s)=>a+(+s.amount||0),0))} MAD/mo`, icon:'🔄', color:'var(--accent2)' },
       { label:'Net Worth',         val:fmtC(nw),       sub:`Assets: ${fmtC(totalAssets)} · Saved: ${fmtC(cumSaved)} · Debt: ${fmtC(td)}`,   icon:'📈', color:nw>=0?'var(--accent)':'var(--deficit)',    cls:nw>0?'positive':'negative' },
@@ -9070,6 +9324,7 @@ function selectLeavePosition(id) {
 }
 
 function renderLeave(){
+  try{ ensureLeavePlanner(); updateLeaveNotifications(); }catch(e){ console.warn('leave planner', e); }
   const s = DB.settings;
   const elSet = (id,v)=>{ const e=document.getElementById(id); if(e) e.value=v; };
   elSet('leaveYear',s.leaveYear||new Date().getFullYear());
@@ -9230,7 +9485,8 @@ function renderLeave(){
     .reduce((a, e) => a + (e.startDate ? countWorkingDays(e.startDate, e.endDate||e.startDate) : (e.days ? +e.days : 0)), 0);
   const totalSickTaken = yearLeaveEntries.filter(e=>e.type==='Sick Day').reduce((a,e)=>a+(+e.days||1),0);
 
-  const remaining = totalAccrued - totalCongeTakenAtJob;
+  const _lst = computeLeaveStatus(contextPos);
+  const remaining = _lst.ok ? _lst.balance : (totalAccrued - totalCongeTakenAtJob);
 
   // Upcoming leave entries
   const upcoming = getAllLeaveEntries().filter(e => e.startDate && new Date(e.endDate||e.startDate) >= today).slice(0,3);
@@ -9254,6 +9510,7 @@ function renderLeave(){
     {label:'Total Accrued',    val: totalAccrued.toFixed(1),            icon:'✅', sub: `${totalMonthsWorked}mo × ${accrual} = ${yearlyDaysForDisplay}d/yr`},
     {label:'This Year Congé',  val: totalCongeTakenThisYear.toFixed(1), icon:'🏖️', sub:''},
     {label:'Balance',          val: remaining.toFixed(1),               icon:'🌴', sub:'all-time at '+company},
+    {label:'Planned',          val: _lst.planned.toFixed(1),            icon:'📅', sub: _lst.planned>0 ? 'projected '+_lst.projected.toFixed(1)+'d' : 'no upcoming leave'},
     {label:'Sick Days',        val: totalSickTaken,                     icon:'🤒', sub:''},
     {label:'Accrual Rate',     val: accrual+'/mo',                      icon:'⚙️', sub: accrualLabel},
     {label:'Integration',      val: integStr,                           icon:'🏢', sub: company},
@@ -11874,30 +12131,20 @@ function previewLeaveDays() {
   }
   const holNote = skippedHols > 0 ? ` · ${skippedHols} public holiday${skippedHols>1?'s':''} excluded` : '';
   document.getElementById('leavePreviewBreakdown').textContent = Object.entries(breakdown).map(([m,c])=>m+': '+c+'d').join(' · ') + holNote;
-  // Balance preview
-  const s = DB.settings;
-  const leaveYr2 = getLeaveYear();
-  const activePos2 = getActiveCareerPos();
-  const posStart2 = activePos2 && activePos2.start ? new Date(activePos2.start) : new Date(s.leaveStart||new Date().toISOString().slice(0,10));
-  const accrual2 = getPolicyAccrual(activePos2);
-  const yr2Start = new Date(leaveYr2, 0, 1);
-  const yr2End = new Date(leaveYr2, 11, 31);
-  const today2 = new Date();
-  // Accrue from the later of position start or Jan 1 of leave year
-  const cf2 = posStart2 > yr2Start ? posStart2 : yr2Start;
-  const ct2 = today2 < yr2End ? today2 : yr2End;
-  const wm2 = cf2 <= ct2 ? Math.max(0,(ct2.getFullYear()-cf2.getFullYear())*12+ct2.getMonth()-cf2.getMonth()+1) : 0;
-  const accrued2 = Math.min(wm2, 12) * accrual2;
-  // Only count leave taken at current employer — use all-years entries so balance is always current
-  const _allLeaveForPreview = getAllLeaveEntries();
-  const existingTaken = _allLeaveForPreview.filter(e => {
-    const rd = e.startDate ? new Date(e.startDate)
-      : e.month ? new Date(e.month.split(' ')[1], MO_NAMES.indexOf(e.month.split(' ')[0]), 1) : null;
-    return rd && rd.getFullYear() === leaveYr2 && (!posStart2 || rd >= posStart2);
-  }).reduce((a,e) => a + (e.startDate ? calcLeaveCostWeighted(e.startDate, e.endDate||e.startDate, weights) : (+e.days||0)), 0);
-  const afterBalance = Math.round((accrued2 - existingTaken - days) * 100) / 100;
-  document.getElementById('leaveBalancePreview').textContent = 'Balance after this leave: ' + afterBalance.toFixed(1) + ' days' + (afterBalance < 0 ? ' ⚠️ Over limit!' : ' ✓');
-  document.getElementById('leaveBalancePreview').style.color = afterBalance < 0 ? 'var(--deficit)' : 'var(--accent)';
+  // Balance preview — shared leave engine (same numbers as Dashboard & Leave Tracker)
+  (function(){
+    const el = document.getElementById('leaveBalancePreview');
+    const pos = getLeaveContextPos(new Date().getFullYear());
+    if (!pos || !pos.start) { el.textContent = ''; return; }
+    const isSick = document.getElementById('leave_type').value === 'Sick Day';
+    const L = _lsLedger(pos, document.getElementById('leave_edit_id').value || null);
+    const cost = isSick ? 0 : days;
+    const after = _lsR2(L.bal(_lsParse(endStr)).balance - cost);
+    if (after >= 0) { el.textContent = 'Balance after this leave: ' + after.toFixed(1) + ' days ✓'; el.style.color = 'var(--accent)'; return; }
+    const aff = _lsAffordableFrom(L, _lsParse(endStr), cost);
+    el.textContent = '⚠️ Short by ' + (-after).toFixed(1) + ' days (balance ' + after.toFixed(1) + ')' + (aff ? ' — you\'ll have enough from ' + _lsNice(aff, true) : '');
+    el.style.color = 'var(--deficit)';
+  })();
 }
 
 function saveLeaveRange() {
