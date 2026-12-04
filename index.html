@@ -6012,6 +6012,8 @@ const NT_RULES = {
   noLogDays: 1          // days without a logged transaction
 };
 const NT_DINING = '🍽️ Dining Out';
+// Fixed monthly costs: never trigger budget notifications (only variable categories do)
+const NT_FIXED_CATS = ['🏠 Rent/Housing','🔄 Subscriptions','💡 Utilities','📱 Phone/Internet','💳 Credit/Loan','💰 Savings'];
 const NT_AUTO_TAGS = ['subscription','recurring-template','income-source'];
 function _ntMoney(n){ return typeof fmtC === 'function' ? fmtC(n) : fmt(n) + ' MAD'; }
 function _ntAllTx(){
@@ -6080,8 +6082,10 @@ function _ntMoneyItems(today){
     title:`Over ${Math.round(R.salaryShare*100)}% of salary spent in week 1`, sub:`${_ntMoney(week1)} of ${_ntMoney(salary)} (${Math.round(week1/salary*100)}%) in the first ${R.firstWeekDays} days.` });
 
   // 4. Eating out too often, or over the Dining Out budget
-  const since = new Date(y, m, dom - R.diningWindow + 1, 12);
-  const recent = past.filter(t => t.type === '💸 Expense' && t.category === NT_DINING && _lsParse(t.date) >= since);
+  // Current month only: the window never reaches back into the previous month
+  const monthStart = new Date(y, m, 1, 12);
+  const since = new Date(y, m, Math.max(1, dom - R.diningWindow + 1), 12);
+  const recent = monthTx.filter(t => t.type === '💸 Expense' && t.category === NT_DINING && _lsParse(t.date) >= since && _lsParse(t.date) >= monthStart);
   const week = Math.floor((dom-1)/7);
   if (recent.length >= R.diningTimes) items.push({ id:`dine|${mk}|${week}`, ico:'🍔', level:'warn', dismissible:true, page:'budget',
     title:'You keep eating out', sub:`${recent.length} times in the last ${R.diningWindow} days, ${_ntMoney(sum(recent))} in total.` });
@@ -6136,7 +6140,7 @@ function _ntAlertItems(today){
   const budgets = (typeof getBudgetsForMonth === 'function' && getBudgetsForMonth(month)) || {};
   Object.keys(budgets).forEach(cat => {
     const b = +budgets[cat];
-    if (!(b > 0) || cat === '💰 Savings') return;
+    if (!(b > 0) || NT_FIXED_CATS.indexOf(cat) >= 0) return;   // fixed costs (rent, subscriptions...) are not notified
     const s = sum(spend.filter(t => t.category === cat));
     if (s > b) items.push({ id: cat === NT_DINING ? `dine-budget|${mk}` : `over|${mk}|${cat}`, ico:'🚫', level:'danger', dismissible:true, page:'budget',
       title:`${cat.replace(/^\S+\s/, '')} budget exceeded`, sub:`${_ntMoney(s)} spent, budget is ${_ntMoney(b)} (${_ntMoney(s-b)} over).` });
