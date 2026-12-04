@@ -4646,6 +4646,45 @@ window._fbHandleEmailSubmit = function() {
 </div>
 </div>
 </div>
+<div class="modal-overlay" id="subCancelModal">
+<div class="modal" style="max-width:420px">
+<div class="modal-header"><span>🚫 Cancel subscription</span><button class="modal-close" onclick="closeModal('subCancelModal')">✕</button></div>
+<div class="modal-body">
+<input id="sub_cx_id" type="hidden"/>
+<div id="sub_cx_name" style="font-weight:700;margin-bottom:10px"></div>
+<div class="form-grid">
+<div class="form-group full"><label class="form-label">Cancelled on</label><input class="form-input" id="sub_cx_date" type="date"/></div>
+<div class="form-group full" style="font-size:11px;color:var(--text3)">Charges stop after this date. Past charges stay in your Ledger, and you can renew it later with one click.</div>
+</div>
+</div>
+<div class="modal-footer">
+<button class="btn-cancel" onclick="closeModal('subCancelModal')">Keep it</button>
+<button class="btn-save" onclick="confirmSubCancel()">Cancel subscription</button>
+</div>
+</div>
+</div>
+<div class="modal-overlay" id="subRenewModal">
+<div class="modal" style="max-width:460px">
+<div class="modal-header"><span>🔁 Renew subscription</span><button class="modal-close" onclick="closeModal('subRenewModal')">✕</button></div>
+<div class="modal-body">
+<input id="sub_rn_id" type="hidden"/>
+<div id="sub_rn_name" style="font-weight:700;margin-bottom:2px"></div>
+<div id="sub_rn_last" style="font-size:11px;color:var(--text3);font-family:'DM Mono',monospace;margin-bottom:10px"></div>
+<div class="form-grid">
+<div class="form-group"><label class="form-label">Renewed on</label><input class="form-input" id="sub_rn_date" type="date"/></div>
+<div class="form-group"><label class="form-label">Next renewal / due</label><input class="form-input" id="sub_rn_due" type="date"/></div>
+<div class="form-group"><label class="form-label">Amount (MAD)</label><input class="form-input" id="sub_rn_amount" type="number" step="any"/></div>
+<div class="form-group"><label class="form-label">Billing cycle</label><select class="form-input" id="sub_rn_cycle"><option>Monthly</option><option>Annual</option><option>Quarterly</option></select></div>
+<div class="form-group"><label class="form-label">Auto-pay</label><select class="form-input" id="sub_rn_auto"><option>Yes</option><option>No</option></select></div>
+<div class="form-group full" style="font-size:11px;color:var(--text3)">The new details apply from the renewal date. Older charges stay unchanged and the previous period is kept in history. Cancelled gaps are <b>not</b> charged.</div>
+</div>
+</div>
+<div class="modal-footer">
+<button class="btn-cancel" onclick="closeModal('subRenewModal')">Cancel</button>
+<button class="btn-save" onclick="confirmSubRenew()">Renew</button>
+</div>
+</div>
+</div>
 <div class="modal-overlay" id="learningModal">
 <div class="modal">
 <div class="modal-header"><span id="learningModalTitle">Add Learning Item</span><button class="modal-close" onclick="closeModal('learningModal')">✕</button></div>
@@ -10995,15 +11034,17 @@ function renderSubs(){
   const yr = activeYear === 'all' ? null : +activeYear;
   const subs = DB.subscriptions;
   const yearSubs = yr ? subs.filter(s => {
-    const startYr = s.start ? new Date(s.start).getFullYear() : 0;
-    if (s.status === '✅ Cancelled' || s.status === '🔴 Cancelled') {
-      // Use cancelledOn as the true end date — never use `due` (that is a renewal date)
-      const endDate = s.cancelledOn ? new Date(s.cancelledOn) : (s.start ? new Date(s.start) : null);
-      const endYr = endDate ? endDate.getFullYear() : startYr;
-      return startYr <= yr && endYr >= yr;
-    }
-    // Active/paused: show in every year from startYr onward including future years
-    return !s.start || startYr <= yr;
+    // A subscription shows in every year that any of its periods (cancel → renew cycles) touches
+    const per = _subAllPeriods(s);
+    const cancelled = (s.status === '✅ Cancelled' || s.status === '🔴 Cancelled');
+    return per.some((pr, i) => {
+      const sy = pr.start ? new Date(pr.start).getFullYear() : 0;
+      let ey;
+      if (pr.end) ey = new Date(pr.end).getFullYear();
+      else if (cancelled && i === per.length - 1) ey = sy;   // cancelled with no date: just its start year
+      else ey = 9999;                                        // still running
+      return sy <= yr && ey >= yr;
+    });
   }) : subs;
 
   const today = new Date(); today.setHours(0,0,0,0);
@@ -11077,36 +11118,30 @@ function renderSubs(){
   active.filter(s => s.tier !== 'free').forEach(s => {
     if (!catMap[s.cat]) catMap[s.cat] = { realCost: 0, count: 0 };
 
-    // Work out how many months of this year the sub was (or is) actually running
+    // Cost = months actually running in this year, summed over every period (cancel → renew cycles)
     const amount = +s.amount || 0;
-    let activeMonths = 0;
-
+    let cost = 0;
     if (yr) {
-      // Single-year mode: count Jan–Dec of `yr`, clipped to sub start/end
-      const subStart = s.start ? new Date(s.start) : new Date(yr, 0, 1);
-      // End: cancelledOn if cancelled, or today if in current year, or Dec 31 of yr
-      let subEnd;
-      if (s.cancelledOn) {
-        subEnd = new Date(s.cancelledOn);
-      } else if (yr === today2.getFullYear()) {
-        subEnd = today2;
-      } else {
-        subEnd = new Date(yr, 11, 31);
-      }
-      // Count months in range [Jan yr … Dec yr] that overlap [subStart … subEnd]
-      for (let m = 0; m < 12; m++) {
-        const mStart = new Date(yr, m, 1);
-        const mEnd   = new Date(yr, m + 1, 0); // last day of month
-        if (mStart > subEnd) break;           // sub ended before this month
-        if (mEnd < subStart) continue;        // sub hadn't started yet
-        activeMonths++;
-      }
+      _subAllPeriods(s).forEach(pr => {
+        const subStart = pr.start ? new Date(pr.start) : new Date(yr, 0, 1);
+        let subEnd;
+        if (pr.end) subEnd = new Date(pr.end);
+        else if (yr === today2.getFullYear()) subEnd = today2;
+        else subEnd = new Date(yr, 11, 31);
+        let months = 0;
+        for (let m = 0; m < 12; m++) {
+          const mStart = new Date(yr, m, 1);
+          const mEnd   = new Date(yr, m + 1, 0);
+          if (mStart > subEnd) break;
+          if (mEnd < subStart) continue;
+          months++;
+        }
+        cost += (+pr.amount || amount) * months;
+      });
     } else {
-      // All-years mode: just show the flat monthly rate (current ongoing cost)
-      activeMonths = 1;
+      cost = amount;   // All-years mode: flat current monthly rate
     }
-
-    catMap[s.cat].realCost += amount * activeMonths;
+    catMap[s.cat].realCost += cost;
     catMap[s.cat].count++;
   });
 
@@ -11173,12 +11208,13 @@ function renderSubs(){
     // Cancellation info
     const cancelLine = s.cancelledOn
       ? `<span style="font-size:9px;color:var(--deficit);font-family:'DM Mono',monospace;margin-left:6px">cancelled ${s.cancelledOn}</span>`
-      : '';
+      : ((s.history && s.history.length && s.status === '🟢 Active') ? `<span style="font-size:9px;color:var(--surplus);font-family:'DM Mono',monospace;margin-left:6px">🔁 renewed ${s.start}</span>` : '');
     return `<div class="sub-card" id="sub-card-${s.id}">
       <div class="sub-icon">${cats[s.cat]||'💰'}</div>
       <div class="sub-info">
-        <div class="sub-name">${s.name}${renewBadge}${cancelLine}${s.start?`<span style="font-size:9px;color:var(--text3);margin-left:6px;font-family:'DM Mono',monospace">since ${s.start}</span>`:''}</div>
+        <div class="sub-name">${s.name}${renewBadge}${cancelLine}${s.start?`<span style="font-size:9px;color:var(--text3);margin-left:6px;font-family:'DM Mono',monospace">since ${(s.history&&s.history[0]&&s.history[0].start)||s.start}</span>`:''}</div>
         <div class="sub-cat">${s.cat} · ${s.cycle} · ${s.due?'Renews '+s.due:'No due date'} · ${s.account||''}</div>
+        ${(s.history&&s.history.length)?`<div style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace;margin-top:2px">🗂 ${_subPeriodsLabel(s)}</div>`:''}
       </div>
       <div style="text-align:right">
         <div class="sub-amount">${fmt(s.amount)} MAD</div>
@@ -11186,6 +11222,7 @@ function renderSubs(){
       </div>
       <span class="tag ${s.status.includes('Active')?'tag-active':s.status.includes('Cancelled')?'tag-hold':'tag-pending'}" style="margin-left:8px">${s.status}</span>
       <div style="display:flex;gap:4px;margin-left:8px">
+        ${s.status==='🟢 Active' ? `<button onclick="openSubCancelModal(${s.id})" title="Cancel this subscription" style="background:rgba(248,81,73,0.08);border:1px solid rgba(248,81,73,0.4);color:var(--deficit);cursor:pointer;font-size:11px;padding:3px 8px;border-radius:4px">🚫 Cancel</button><button onclick="openSubRenewModal(${s.id})" title="Renew with new details — older charges stay unchanged" style="background:rgba(52,199,89,0.12);border:1px solid rgba(52,199,89,0.45);color:var(--surplus);cursor:pointer;font-size:11px;font-weight:700;padding:3px 10px;border-radius:4px">🔁 Renew</button>` : (/Cancelled/.test(s.status) ? `<button onclick="openSubRenewModal(${s.id})" title="Renew this subscription — keeps its history" style="background:rgba(52,199,89,0.12);border:1px solid rgba(52,199,89,0.45);color:var(--surplus);cursor:pointer;font-size:11px;font-weight:700;padding:3px 10px;border-radius:4px">🔁 Renew</button>` : '')}
         <button onclick="syncOneSubToLedger(${s.id})" title="Add this subscription's charges to the Ledger" style="background:rgba(var(--accent2-rgb),0.1);border:1px solid rgba(var(--accent2-rgb),0.35);color:var(--accent2);cursor:pointer;font-size:11px;padding:3px 8px;border-radius:4px;font-weight:700">🔄 Sync</button>
         <button onclick="editSubInline(${s.id})" title="Edit" style="background:none;border:1px solid var(--border2);color:var(--text2);cursor:pointer;font-size:11px;padding:3px 8px;border-radius:4px;transition:all 0.12s" onmouseover="this.style.borderColor='var(--accent)';this.style.color='var(--accent)'" onmouseout="this.style.borderColor='var(--border2)';this.style.color='var(--text2)'">✏️ Edit</button>
         <button onclick="deleteSub(${s.id})" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px;padding:4px 8px" onmouseover="this.style.color='var(--deficit)'" onmouseout="this.style.color='var(--text3)'">✕</button>
@@ -11194,6 +11231,89 @@ function renderSubs(){
   }).join('') || `<p style="color:var(--text3);padding:20px 0">No paid subscriptions for ${yearLabel}</p>`;
 
   document.getElementById('subsList').innerHTML = alertBanner + catBreakdown + trialPanel + `<div>${subCards}</div>`;
+}
+// ─── SUBSCRIPTION PERIODS · CANCEL & RENEW ──────────────────────────────────
+// The CURRENT period is s.start → s.cancelledOn (blank while running). Earlier,
+// closed periods live in s.history = [{start,end,amount,cycle,billDay}]. Renewing a
+// cancelled subscription archives its last period and starts a fresh one, so the
+// cancelled gap is never charged and no history is lost.
+function _subDayOf(v){ const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(v||''); return m?+m[3]:0; }
+function _subAllPeriods(s){
+  return [...(s.history||[]), {start:s.start||'', end:s.cancelledOn||'', amount:+s.amount||0, cycle:s.cycle||'Monthly'}];
+}
+function _subPeriodsLabel(s){
+  return _subAllPeriods(s).map(p=>`${p.start||'?'} → ${p.end||'now'}`).join('  ·  ');
+}
+function _subAddMonthsStr(ds, months){
+  const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(ds||''); if(!m) return '';
+  const t=new Date(+m[1], +m[2]-1+months, 1), dim=new Date(t.getFullYear(), t.getMonth()+1, 0).getDate();
+  const d=new Date(t.getFullYear(), t.getMonth(), Math.min(+m[3], dim));
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function _subArchiveCurrent(s, fallbackEnd){
+  if(!s.history) s.history=[];
+  const snap=JSON.parse(JSON.stringify(s)); delete snap.history;
+  s.history.push({ snapshot:snap, start:s.start||fallbackEnd, end:s.cancelledOn||fallbackEnd, amount:+s.amount||0,
+                   cycle:s.cycle||'Monthly', billDay:_subDayOf(s.due)||_subDayOf(s.start)||0 });
+}
+function openSubCancelModal(id){
+  const s=(DB.subscriptions||[]).find(x=>x.id===id); if(!s) return;
+  document.getElementById('sub_cx_id').value=id;
+  document.getElementById('sub_cx_name').textContent=s.name||'';
+  document.getElementById('sub_cx_date').value=_ceToday();
+  openModal('subCancelModal');
+}
+function confirmSubCancel(){
+  const id=+document.getElementById('sub_cx_id').value;
+  const s=(DB.subscriptions||[]).find(x=>x.id===id); if(!s) return;
+  const date=document.getElementById('sub_cx_date').value;
+  if(!date){ toast('⚠️ Pick the cancellation date'); return; }
+  if(s.start && date < s.start){ toast('⚠️ Cancellation date is before the start date'); return; }
+  _historyPush('Cancel subscription: '+(s.name||''));
+  s.cancelledOn=date;
+  if(date<=_ceToday()) s.status='🔴 Cancelled';   // a future date keeps it active until then (auto-closes on the day)
+  syncSubToLedger(s); saveDB();
+  closeModal('subCancelModal'); renderSubs();
+  toast(date<=_ceToday() ? `🚫 ${s.name} cancelled — you can renew it any time` : `🚫 ${s.name} will be cancelled on ${date}`);
+}
+function openSubRenewModal(id){
+  const s=(DB.subscriptions||[]).find(x=>x.id===id); if(!s) return;
+  document.getElementById('sub_rn_id').value=id;
+  document.getElementById('sub_rn_name').textContent=s.name||'';
+  const active=s.status==='🟢 Active';
+  document.getElementById('sub_rn_last').textContent=(active?'Current period: ':'Last period: ')+(s.start||'?')+' → '+(s.cancelledOn||(active?'now':'cancelled'));
+  // active: default to the next billing date, so nothing is charged twice
+  let next=_ceToday();
+  if(active && s.due){ const step=s.cycle==='Annual'?12:s.cycle==='Quarterly'?3:1; let d=s.due; for(let i=1;d && d<next && i<600;i++) d=_subAddMonthsStr(s.due,step*i); next=d||next; }
+  document.getElementById('sub_rn_date').value=next;
+  document.getElementById('sub_rn_due').value='';
+  document.getElementById('sub_rn_amount').value=s.amount||'';
+  document.getElementById('sub_rn_cycle').value=s.cycle||'Monthly';
+  document.getElementById('sub_rn_auto').value=s.autoPay||'Yes';
+  openModal('subRenewModal');
+}
+function confirmSubRenew(){
+  const id=+document.getElementById('sub_rn_id').value;
+  const s=(DB.subscriptions||[]).find(x=>x.id===id); if(!s) return;
+  const date=document.getElementById('sub_rn_date').value;
+  if(!date){ toast('⚠️ Pick the renewal date'); return; }
+  const active=s.status==='🟢 Active';
+  if(active && s.start && date <= s.start){ toast('⚠️ Renewal date must be after the current start date'); return; }
+  if(!active && s.cancelledOn && date < s.cancelledOn){ toast('⚠️ Renewal date is before the cancellation date'); return; }
+  const amount=+document.getElementById('sub_rn_amount').value||+s.amount||0;
+  const cycle=document.getElementById('sub_rn_cycle').value||s.cycle||'Monthly';
+  _historyPush('Renew subscription: '+(s.name||''));
+  const dayBefore=new Date(date+'T12:00:00'); dayBefore.setDate(dayBefore.getDate()-1);
+  const prevEnd=dayBefore.toISOString().slice(0,10);
+  if(active && s.cancelledOn && s.cancelledOn>=date) s.cancelledOn='';
+  _subArchiveCurrent(s, active ? prevEnd : date);
+  s.lockedBefore=date;
+  s.start=date; s.cancelledOn=''; s.status='🟢 Active';
+  s.amount=amount; s.cycle=cycle; s.autoPay=document.getElementById('sub_rn_auto').value;
+  s.due=document.getElementById('sub_rn_due').value || _subAddMonthsStr(date, cycle==='Annual'?12:cycle==='Quarterly'?3:1);
+  syncSubToLedger(s); saveDB();
+  closeModal('subRenewModal'); renderSubs();
+  toast(`🔁 ${s.name} renewed from ${date} — history kept`);
 }
 function deleteSub(id){
   const _s=DB.subscriptions.find(x=>x.id===id);
@@ -12099,6 +12219,7 @@ function subTierChange(v){
 // ─── SUBSCRIPTION → LEDGER SYNC ──────────────────────────────────────────────
 // Generates monthly expense transactions for active subscriptions across ALL years.
 // Removes old auto-transactions for this sub from every year bucket, then recreates them.
+function _subLocked(s, t) { return !!s.lockedBefore && (t.date || '') < s.lockedBefore; }
 function syncSubToLedger(s) {
   if (!s || !s.id) return;
   if (!_mirror.years) _mirror.years = {};
@@ -12107,11 +12228,11 @@ function syncSubToLedger(s) {
   // from EVERY year bucket (preserve manuallyEdited ones)
   Object.values(_mirror.years).forEach(yd => {
     if (!yd.transactions) return;
-    yd.transactions = yd.transactions.filter(t => t.subId !== s.id || t.manuallyEdited);
+    yd.transactions = yd.transactions.filter(t => t.subId !== s.id || t.manuallyEdited || _subLocked(s, t));
   });
   // Also clean from DB.transactions (active year in memory)
   if (DB.transactions) {
-    DB.transactions = DB.transactions.filter(t => t.subId !== s.id || t.manuallyEdited);
+    DB.transactions = DB.transactions.filter(t => t.subId !== s.id || t.manuallyEdited || _subLocked(s, t));
   }
 
   // Only need a valid amount to (re)generate history. Status doesn't gate whether we
@@ -12158,54 +12279,74 @@ function syncSubToLedger(s) {
   // Billing day-of-month: the renewal/due date's day if given, otherwise the start day
   const billDay = dueD ? dueD.getDate() : startD.getDate();
 
-  // Last charge date allowed = today, capped by cancellation date
+  // Generates charges for one period: first charge on its start date, then every cycle on the billing day
+  const gen = (pStart, pBillDay, pStep, pLast, pAmount) => {
+    let n = 0;
+    while (true) {
+      const chargeDate = n === 0 ? pStart : addMonths(pStart, n * pStep, pBillDay);
+      if (chargeDate > pLast) break;
+      n++;
+
+      const moYr = chargeDate.getFullYear();
+      const moIdx = chargeDate.getMonth();
+      const mo = `${MO_NAMES[moIdx]} ${moYr}`;
+
+      if (!_mirror.years[moYr]) {
+        _mirror.years[moYr] = {};
+        YEAR_KEYS.forEach(k => { _mirror.years[moYr][k] = []; });
+        _mirror.years[moYr].bonusMonths = buildDefaultBonusMonths(moYr);
+      }
+      if (!_mirror.years[moYr].transactions) _mirror.years[moYr].transactions = [];
+
+      const dateStr = fmt(chargeDate);
+      const hasManual = _mirror.years[moYr].transactions.some(
+        t => t.subId === s.id && t.month === mo && (t.manuallyEdited || _subLocked(s, t))
+      );
+      if (!hasManual) {
+        const tx = {
+          id: Date.now() + moYr * 100 + moIdx + Math.floor(Math.random() * 99999),
+          date: dateStr,
+          month: mo,
+          type: '💸 Expense',
+          category: s.cat || '🔄 Subscriptions',
+          amount: pAmount,
+          desc: s.name,
+          method: s.autoPay === 'Yes' ? '💳 Card' : '🏦 Transfer',
+          recurring: 'Yes',
+          tags: 'subscription',
+          subId: s.id,
+          friendTag: ''
+        };
+        _mirror.years[moYr].transactions.push(tx);
+        const activeYrNum = activeYear === 'all' ? today.getFullYear() : +activeYear;
+        if (moYr === activeYrNum && DB.transactions) DB.transactions.push(tx);
+      }
+      if (n > 600) break; // safety
+    }
+  };
+
+  // Earlier (cancelled, then renewed) periods — each keeps its own amount, cycle and billing day,
+  // and stops the day before the next period begins so a renewal never double-charges.
+  const hist = s.history || [];
+  hist.forEach((h, i) => {
+    const hs = pd(h.start), he = pd(h.end);
+    if (!hs) return;
+    let hl = today;
+    if (he && he < hl) hl = he;
+    const nextStart = pd((hist[i + 1] || { start: s.start }).start);
+    if (nextStart) {
+      const dayBefore = new Date(nextStart.getFullYear(), nextStart.getMonth(), nextStart.getDate() - 1);
+      if (dayBefore < hl) hl = dayBefore;
+    }
+    const hStep = h.cycle === 'Annual' ? 12 : h.cycle === 'Quarterly' ? 3 : 1;
+    gen(hs, h.billDay || hs.getDate(), hStep, hl, +h.amount || +s.amount);
+  });
+
+  // Current period: last charge date allowed = today, capped by cancellation date
   let last = today;
   const canc = pd(s.cancelledOn);
   if (canc && canc < last) last = canc;
-
-  let n = 0;
-  // Charge #0 is the start date itself; later charges follow the billing cycle on the billing day
-  while (true) {
-    const chargeDate = n === 0 ? startD : addMonths(startD, n * stepMonths, billDay);
-    if (chargeDate > last) break;
-    n++;
-
-    const moYr = chargeDate.getFullYear();
-    const moIdx = chargeDate.getMonth();
-    const mo = `${MO_NAMES[moIdx]} ${moYr}`;
-
-    if (!_mirror.years[moYr]) {
-      _mirror.years[moYr] = {};
-      YEAR_KEYS.forEach(k => { _mirror.years[moYr][k] = []; });
-      _mirror.years[moYr].bonusMonths = buildDefaultBonusMonths(moYr);
-    }
-    if (!_mirror.years[moYr].transactions) _mirror.years[moYr].transactions = [];
-
-    const dateStr = fmt(chargeDate);
-    const hasManual = _mirror.years[moYr].transactions.some(
-      t => t.subId === s.id && t.manuallyEdited && t.month === mo
-    );
-    if (!hasManual) {
-      const tx = {
-        id: Date.now() + moYr * 100 + moIdx + Math.floor(Math.random() * 99999),
-        date: dateStr,
-        month: mo,
-        type: '💸 Expense',
-        category: s.cat || '🔄 Subscriptions',
-        amount: s.amount,
-        desc: s.name,
-        method: s.autoPay === 'Yes' ? '💳 Card' : '🏦 Transfer',
-        recurring: 'Yes',
-        tags: 'subscription',
-        subId: s.id,
-        friendTag: ''
-      };
-      _mirror.years[moYr].transactions.push(tx);
-      const activeYrNum = activeYear === 'all' ? today.getFullYear() : +activeYear;
-      if (moYr === activeYrNum && DB.transactions) DB.transactions.push(tx);
-    }
-    if (n > 600) break; // safety
-  }
+  gen(startD, billDay, stepMonths, last, s.amount);
 }
 
 // ─── UNIFIED AUTO-SYNC (income + subscriptions + recurring) ──────────────────
@@ -12313,10 +12454,26 @@ function saveSub(){
     account:    document.getElementById('sub_account').value,
     notes:      document.getElementById('sub_notes').value
   };
+  let _renewMsg='';
+  const _prev = id ? DB.subscriptions.find(x=>x.id===id) : null;
+  if(_prev){
+    if(_prev.lockedBefore) s.lockedBefore=_prev.lockedBefore;
+    if(_prev.history && _prev.history.length) s.history=JSON.parse(JSON.stringify(_prev.history));
+    const _t=_ceToday();
+    // Re-activating a cancelled subscription from the edit form = renewal (never back-fill the cancelled gap)
+    if(/Cancelled/.test(_prev.status||'') && s.status==='🟢 Active' && (!s.cancelledOn || s.cancelledOn<=_t)){
+      const _ref=_prev.cancelledOn || _prev.start || '';
+      _subArchiveCurrent(_prev, _t);
+      s.history=(_prev.history||[]).slice();
+      s.cancelledOn='';
+      if(!s.start || s.start<=_ref) s.start=_t;
+      _renewMsg='🔁 Renewed from '+s.start+' — the cancelled period stays in history';
+    }
+  }
   if(id){ const i=DB.subscriptions.findIndex(x=>x.id===id); if(i>=0) DB.subscriptions[i]=s; else DB.subscriptions.push(s); }
   else DB.subscriptions.push(s);
   syncSubToLedger(s);
-  saveDB(); closeModal('subModal'); renderSubs(); toast('Subscription saved ✓');
+  saveDB(); closeModal('subModal'); renderSubs(); toast(_renewMsg||'Subscription saved ✓');
 }
 
 function openLoanModal(){
