@@ -3095,7 +3095,7 @@ window._fbHandleEmailSubmit = function() {
 <span style="display:flex;align-items:center;gap:4px;color:var(--warn)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(251,146,60,0.12);border:1px solid rgba(251,146,60,0.35);display:inline-block"></span>Sick Day</span>
 <span style="display:flex;align-items:center;gap:4px;color:var(--accent2)"><span style="width:10px;height:10px;border-radius:3px;background:rgba(var(--accent2-rgb),0.06);border:1.5px dashed rgba(var(--accent2-rgb),0.6);display:inline-block"></span>Leave (estimated)</span>
 </div>
-<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:10px;font-family:'DM Mono',monospace;color:var(--text2)"><span>⭐ Special event</span><span>🛒 Wishlist purchased</span><span>🏆 Goal achieved</span><span>🎓 Certification</span></div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:10px;font-family:'DM Mono',monospace;color:var(--text2)"><span>⭐ Special event</span><span>🛒 Wishlist purchased</span><span>🏆 Goal achieved</span><span>🎓 Certification</span><span>⏰ Expiry</span><span>📝 Exam</span><span>✈️ Trip</span></div>
 <div class="cal-ev-list" id="calEventList"></div>
 <div id="dashLeaveConfirm"></div>
 </div>
@@ -3997,6 +3997,20 @@ window._fbHandleEmailSubmit = function() {
 </select>
 <div style="font-size:10px;color:var(--text3);margin-top:4px">Withdraw subtracts this amount from your saved total and adds it back to your main account balance — use it whether you're spending it or just transferring it back to your bank.</div>
 </div>
+<!-- Saving for: link this savings entry to a goal / certificate, or create a new one -->
+<div class="form-group full" id="tx_goal_group" style="display:none">
+<label class="form-label">Saving for <span style="font-size:9px;color:var(--accent3);font-family:'DM Mono',monospace;background:rgba(var(--accent3-rgb),0.1);padding:1px 6px;border-radius:3px;margin-left:4px">GOAL SYNC</span></label>
+<select class="form-input" id="tx_goal_id" onchange="txGoalChanged()"></select>
+<div id="tx_goal_hint" style="font-size:10px;color:var(--text3);margin-top:4px">The amount is added to the chosen goal's saved total automatically (and removed again if you delete or edit this entry).</div>
+<div id="tx_newgoal_box" style="display:none;margin-top:8px;padding:12px;border:1px solid var(--border2);border-radius:8px;background:var(--surface2)">
+<div class="form-grid">
+<div class="form-group full"><label class="form-label" id="tx_ng_name_label">New goal name</label><input class="form-input" id="tx_ng_name" placeholder="e.g. Japan trip"/></div>
+<div class="form-group"><label class="form-label" id="tx_ng_target_label">Target (MAD)</label><input class="form-input" id="tx_ng_target" min="0" type="number"/></div>
+<div class="form-group" id="tx_ng_cat_wrap"><label class="form-label">Category</label><select class="form-input" id="tx_ng_cat"></select></div>
+<div class="form-group"><label class="form-label">Due date (optional)</label><input class="form-input" id="tx_ng_due" type="date"/></div>
+</div>
+</div>
+</div>
 <!-- Bonus entry link — shown when category = 🎯 Bonus -->
 <div class="form-group full" id="tx_bonus_link_group" style="display: none;">
 <label class="form-label">Link to Bonus Entry <span style="font-size:9px;color:var(--accent3);font-family:'DM Mono',monospace;background:rgba(var(--accent3-rgb),0.1);padding:1px 6px;border-radius:3px;margin-left:4px">OPTIONAL</span></label>
@@ -4041,7 +4055,7 @@ window._fbHandleEmailSubmit = function() {
 <div class="form-grid">
 <div class="form-group full"><label class="form-label">Goal Name</label><input class="form-input" id="goal_name" placeholder="e.g. Buy PlayStation 5"/></div>
 <div class="form-group"><label class="form-label">Category</label>
-<select class="form-input" id="goal_cat">
+<select class="form-input" id="goal_cat" onchange="goalCatChanged()">
 <option>🏠 Home</option><option>🚗 Personal</option><option>📚 Education</option>
 <option>💰 Financial</option><option>🏋️ Health</option><option>✈️ Travel</option>
 </select>
@@ -4051,12 +4065,12 @@ window._fbHandleEmailSubmit = function() {
 <option>🔄 In Progress</option><option>✅ Achieved</option><option>⏳ Not Started</option><option>⏸ On Hold</option>
 </select>
 </div>
-<div class="form-group"><label class="form-label">Target (MAD)</label><input class="form-input" id="goal_target" oninput="goalUpdateProgress();goalUpdateSavingsPreview()" type="number"/></div>
-<div class="form-group"><label class="form-label">Saved/Done (MAD)</label><input class="form-input" id="goal_saved" oninput="goalUpdateProgress();goalUpdateSavingsPreview()" type="number"/></div>
+<div class="form-group" id="goal_target_grp"><label class="form-label" id="goal_target_label">Target (MAD)</label><input class="form-input" id="goal_target" oninput="goalUpdateProgress();goalUpdateSavingsPreview()" type="number"/></div>
+<div class="form-group" id="goal_saved_grp"><label class="form-label" id="goal_saved_label">Saved/Done (MAD)</label><input class="form-input" id="goal_saved" oninput="goalUpdateProgress();goalUpdateSavingsPreview()" type="number"/></div>
 <div class="form-group"><label class="form-label">Start Date</label><input class="form-input" id="goal_start" type="date"/></div>
 <div class="form-group"><label class="form-label">Due Date 🗓</label><input class="form-input" id="goal_due" onchange="goalUpdateSavingsPreview()" type="date"/></div>
-<div class="form-group full"><label class="form-label">🎓 Certificate / Exam Price (MAD) <span style="font-size:9px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0">— optional, for non-money goals like CCNP. Logged to the ledger (📚 Education) when the goal is Achieved</span></label><input class="form-input" id="goal_certcost" min="0" placeholder="e.g. 3500" type="number"/></div>
-<div class="form-group"><label class="form-label">Achieved Date 🏆 <span style="font-size:9px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0">— shows on Work Calendar</span></label><input class="form-input" id="goal_achieved" type="date"/></div>
+<div id="goal_extra_fields" style="display:contents"></div>
+<div class="form-group"><label class="form-label"><span id="goal_achieved_label">Achieved Date 🏆</span> <span style="font-size:9px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0">— shows on Work Calendar</span></label><input class="form-input" id="goal_achieved" type="date"/></div>
 <div class="form-group"><label class="form-label">Priority</label>
 <select class="form-input" id="goal_priority"><option>🔴 High</option><option>🟡 Medium</option><option>🟢 Low</option></select>
 </div>
@@ -4634,15 +4648,15 @@ window._fbHandleEmailSubmit = function() {
 </div>
 <div class="modal-overlay" id="learningModal">
 <div class="modal">
-<div class="modal-header"><span>Add Learning Item</span><button class="modal-close" onclick="closeModal('learningModal')">✕</button></div>
+<div class="modal-header"><span id="learningModalTitle">Add Learning Item</span><button class="modal-close" onclick="closeModal('learningModal')">✕</button></div>
 <div class="modal-body">
 <input id="learn_id" type="hidden"/>
 <div class="form-grid">
 <div class="form-group full"><label class="form-label">Title</label><input class="form-input" id="learn_title"/></div>
 <div class="form-group"><label class="form-label">Type</label>
-<select class="form-input" id="learn_type"><option>🎓 Course</option><option>📖 Book</option><option>🎙️ Podcast</option><option>📹 Video</option><option>🏅 Certification</option></select>
+<select class="form-input" id="learn_type" onchange="learnTypeChanged()"><option>🎓 Course</option><option>📖 Book</option><option>🎙️ Podcast</option><option>📹 Video</option><option>🏅 Certification</option></select>
 </div>
-<div class="form-group"><label class="form-label">Author / Platform</label><input class="form-input" id="learn_author"/></div>
+<div class="form-group"><label class="form-label" id="learn_author_label">Author / Platform</label><input class="form-input" id="learn_author"/></div>
 <div class="form-group"><label class="form-label">Category</label>
 <select class="form-input" id="learn_cat"><option>💻 Tech</option><option>🔒 Security</option><option>💰 Finance</option><option>📚 General</option></select>
 </div>
@@ -4650,7 +4664,7 @@ window._fbHandleEmailSubmit = function() {
 <select class="form-input" id="learn_status"><option>🔄 In Progress</option><option>✅ Completed</option><option>🚀 Not Started</option></select>
 </div>
 <div class="form-group"><label class="form-label">Start Date</label><input class="form-input" id="learn_start" type="date"/></div>
-<div class="form-group"><label class="form-label">Certificate Date 🎓</label><input class="form-input" id="learn_certdate" type="date"/></div>
+<div id="learn_extra_fields" style="display:contents"></div>
 <div class="form-group"><label class="form-label">Rating /5</label><input class="form-input" id="learn_rating" max="5" min="0" type="number"/></div>
 <div class="form-group"><label class="form-label">Recommend?</label><select class="form-input" id="learn_rec"><option>Yes</option><option>No</option></select></div>
 <div class="form-group full"><label class="form-label">Key Takeaway</label><input class="form-input" id="learn_takeaway"/></div>
@@ -7502,7 +7516,9 @@ function startEditTx(id) {
   dl.innerHTML = DB.friends.map(f => '<option value="' + f.name + '">').join('');
 
   // Trigger friend/bonus link visibility
+  resetTxGoalLink();
   toggleFriendTag();
+  if (t.category === '💰 Savings') { try{ populateTxGoalDropdown(t.goalId || ''); }catch(e){} }
 
   // Pre-select bonus entry link if one exists
   const bonusSel = document.getElementById('tx_bonus_entry_id');
@@ -7639,6 +7655,7 @@ function _doDeleteTransaction(id){
     } return null;
   })();
   _historyPush('Delete transaction' + (tx ? ': ' + (tx.desc||tx.category||'') : ''));
+  if (tx && tx.goalId && tx.category === '💰 Savings') { try{ _applySavingToGoal(tx.goalId, -(+tx.amount||0)); }catch(e){} }
   DB.transactions = DB.transactions.filter(t=>t.id!==id);
   // Also remove from mirror directly when in 'all' view or to keep mirror in sync
   if (_mirror.years) {
@@ -10638,6 +10655,8 @@ function renderGoals(){
     const target    = +g.target || 0;
     const pct       = target > 0 ? Math.min(100, (saved / target) * 100) : 0;
     const remaining = Math.max(0, target - saved);
+    const isMoney = _isMoneyGoal(g);
+    const npct = isMoney ? null : _goalPct(g);
 
     // Deadline row
     let deadlineTxt = '';
@@ -10670,20 +10689,21 @@ function renderGoals(){
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div style="font-family:'Syne',sans-serif;font-size:20px;font-weight:800;color:var(--text);line-height:1.2">${g.name}</div>
         <div style="display:flex;gap:6px;flex-shrink:0;margin-left:16px;align-items:center">
-          ${(+g.certCost>0 && !(g.status||'').includes('Achieved')) ? `<button onclick="completeCertGoal(${g.id})" style="padding:6px 14px;background:rgba(52,199,89,0.12);border:1.5px solid rgba(52,199,89,0.4);color:var(--surplus);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600">✅ Complete</button>` : ''}
-          <button onclick="openUpdateSavings(${g.id})" style="padding:6px 14px;background:rgba(59,107,255,0.08);border:1.5px solid rgba(59,107,255,0.35);color:var(--accent);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(59,107,255,0.15)'" onmouseout="this.style.background='rgba(59,107,255,0.08)'">💰 Update</button>
+          ${((!isMoney || +g.certCost>0) && !(g.status||'').includes('Achieved')) ? `<button onclick="completeCertGoal(${g.id})" style="padding:6px 14px;background:rgba(52,199,89,0.12);border:1.5px solid rgba(52,199,89,0.4);color:var(--surplus);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600">✅ Complete</button>` : ''}
+          ${isMoney ? `<button onclick="openUpdateSavings(${g.id})" style="padding:6px 14px;background:rgba(59,107,255,0.08);border:1.5px solid rgba(59,107,255,0.35);color:var(--accent);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(59,107,255,0.15)'" onmouseout="this.style.background='rgba(59,107,255,0.08)'">💰 Update</button>` : ''}
           <button onclick="editGoal(${g.id})" style="padding:6px 16px;background:var(--surface);border:1.5px solid var(--border2);color:var(--text2);border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px">Edit</button>
           <button onclick="deleteGoal(${g.id})" style="padding:6px 14px;background:var(--surface);border:1.5px solid rgba(239,68,68,0.45);color:#ef4444;border-radius:7px;cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.2px" onmouseover="this.style.background='rgba(239,68,68,0.07)'" onmouseout="this.style.background='var(--surface)'">Del</button>
         </div>
       </div>
 
-      ${+g.certCost>0 ? `<div style="margin-top:6px;font-size:11px;font-family:'DM Mono',monospace;color:var(--text3)">🎓 Certificate price: <b style="color:var(--text2)">${fmtC(+g.certCost)}</b>${g.certTxId ? ' · <span style="color:var(--surplus)">logged to ledger ✓</span>' : (g.status||'').includes('Achieved') ? '' : ' · logs to ledger when completed'}</div>` : ''}
+      ${_goalChips(g)}
       <!-- Category tag + deadline -->
       <div style="display:flex;align-items:center;margin-top:8px;flex-wrap:wrap;gap:4px">
         <span style="font-size:12px;font-weight:600;padding:3px 11px;border-radius:6px;background:var(--surface2);border:1px solid var(--border2);color:var(--text2);font-family:inherit">${g.cat||'—'}</span>
         ${deadlineTxt}
       </div>
 
+      ${isMoney ? `
       <!-- Amounts row -->
       <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:18px;margin-bottom:8px">
         <span style="font-size:13px;color:var(--text2)">Current:&nbsp;<span style="font-family:'DM Mono',monospace;color:var(--accent);font-weight:700;font-size:14px">${fmtC(saved)}</span></span>
@@ -10697,7 +10717,8 @@ function renderGoals(){
       </div>
       <div style="font-size:11px;color:var(--text3);font-family:'DM Mono',monospace;margin-top:6px">${pct.toFixed(1)}%</div>
 
-      ${etaLine}${stLine}
+      ` : (npct!=null ? `<div style="margin-top:14px"><div style="background:var(--surface3);border-radius:99px;height:10px;overflow:hidden"><div style="height:100%;border-radius:99px;width:${npct.toFixed(1)}%;background:${npct>=100?'var(--surplus)':'#3b6bff'};transition:width .5s"></div></div><div style="font-size:11px;color:var(--text3);font-family:'DM Mono',monospace;margin-top:6px">${npct.toFixed(0)}%</div></div>` : '')}
+      ${isMoney ? etaLine : ''}${stLine}
     </div>`;
   }).join('');
 
@@ -10713,6 +10734,7 @@ function renderGoalsKanban() { return renderGoals(); }
 function editGoal(id){
   const g = DB.goals.find(x=>x.id===id);
   if(!g) return;
+  try{ _refreshAllCustomSelects(); }catch(e){}
   document.getElementById('goalModalTitle').textContent = 'Edit Goal';
   document.getElementById('goal_id').value=id;
   document.getElementById('goal_name').value=g.name||'';
@@ -10723,7 +10745,6 @@ function editGoal(id){
   document.getElementById('goal_start').value=g.start||'';
   document.getElementById('goal_due').value=g.due||'';
   document.getElementById('goal_achieved').value=g.achievedDate||'';
-  document.getElementById('goal_certcost').value=g.certCost||'';
   document.getElementById('goal_priority').value=g.priority||'';
   document.getElementById('goal_monthly_save').value=g.monthlySave||'';
   goalUpdateSavingsPreview();
@@ -10733,6 +10754,8 @@ function editGoal(id){
   // Sub-tasks
   _goalSubtasks = g.subtasks ? JSON.parse(JSON.stringify(g.subtasks)) : [];
   _renderSubtaskList();
+  _gxDraft={};
+  goalApplyCategory(g.cat||document.getElementById('goal_cat').value, Object.assign({}, g.extra||{}, g.certCost?{certCost:g.certCost}:{}), !!(+g.target||+g.saved||+g.monthlySave));
   openModal('goalModal');
 }
 function deleteGoal(id){ const _g=DB.goals.find(x=>x.id===id); _historyPush('Delete goal' + (_g?': '+(_g.name||''):'')); DB.goals=DB.goals.filter(g=>g.id!==id); _persistGoals(); saveDB(); renderGoals(); }
@@ -11244,7 +11267,7 @@ function renderLearning(){
   const rows = items.map((item,i)=>{
     const sc = item.status.includes('Progress')?'tag-progress':item.status.includes('Completed')?'tag-achieved':'tag-hold';
     return `<tr>
-      <td>${i+1}</td><td><b>${item.title}</b></td><td>${item.type}</td>
+      <td>${i+1}</td><td><b>${item.title}</b>${_learnSummary(item)}</td><td>${item.type}</td>
       <td style="color:var(--text3);font-size:11px">${item.author||''}</td>
       <td>${item.cat}</td>
       <td><span class="tag ${sc}">${item.status}</span></td>
@@ -11252,7 +11275,7 @@ function renderLearning(){
       <td>${item.rating?'⭐'.repeat(+item.rating):''}</td>
       <td style="color:var(--text3);font-size:11px;max-width:200px">${item.takeaway||''}</td>
       <td>${timerCell(item)}</td>
-      <td><button onclick="deleteLearning(${item.id})" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:2px 6px" onmouseover="this.style.color='var(--deficit)'" onmouseout="this.style.color='var(--text3)'">✕</button></td>
+      <td style="white-space:nowrap"><button onclick="editLearning(${item.id})" title="Edit" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:2px 6px">✏️</button><button onclick="deleteLearning(${item.id})" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:2px 6px" onmouseover="this.style.color='var(--deficit)'" onmouseout="this.style.color='var(--text3)'">✕</button></td>
     </tr>`;
   }).join('');
   document.getElementById('learningTable').innerHTML = `<thead><tr><th>#</th><th>Title</th><th>Type</th><th>Author/Platform</th><th>Category</th><th>Status</th><th>Start</th><th>Rating</th><th>Key Takeaway</th><th>Session Timer</th><th></th></tr></thead><tbody>${rows}</tbody>`;
@@ -11260,7 +11283,7 @@ function renderLearning(){
 function deleteLearning(id){ const _lr=DB.learning.find(x=>x.id===id); _historyPush('Delete learning' + (_lr?': '+(_lr.title||_lr.name||''):'')); DB.learning=DB.learning.filter(l=>l.id!==id); saveDB(); renderLearning(); }
 
 // ─── MODALS ──────────────────────────────────────────────────────────────────
-function openModal(id){ document.getElementById(id).classList.add('open'); }
+function openModal(id){ if(id==='goalModal'||id==='learningModal'){ try{ _refreshAllCustomSelects(); }catch(e){} } document.getElementById(id).classList.add('open'); }
 function closeModal(id){ document.getElementById(id).classList.remove('open'); }
 
 function openAddModal(){
@@ -11283,6 +11306,7 @@ function openAddModal(){
   if (bonusInfo) { bonusInfo.style.display = 'none'; bonusInfo.innerHTML = ''; }
   const amtPreview = document.getElementById('tx_amount_preview');
   if (amtPreview) amtPreview.textContent = '';
+  try{ resetTxGoalLink(); }catch(e){}
 
   // ── Determine best default date ───────────────────────────────────────────
   const today = new Date();
@@ -11369,6 +11393,12 @@ function toggleFriendTag(){
   if(savDirGrp){
     savDirGrp.style.display = isSavings ? '' : 'none';
     if(!isSavings){ const d = document.getElementById('tx_savings_dir'); if(d) d.value = 'add'; }
+  }
+  const goalGrp = document.getElementById('tx_goal_group');
+  if(goalGrp){
+    goalGrp.style.display = isSavings ? '' : 'none';
+    if(isSavings){ try{ populateTxGoalDropdown(); }catch(e){ console.warn(e); } }
+    else { const gs=document.getElementById('tx_goal_id'); if(gs) gs.value=''; }
   }
 }
 
@@ -11462,6 +11492,7 @@ function saveTransaction(){
   // here quietly throws off the balance, so we make the user actively pick
   // one every time instead of silently trusting whatever the dropdown was
   // last left on.
+  if(!_validateTxGoalLink()) return;
   _openPaymentMethodPrompt();
 }
 
@@ -11507,6 +11538,7 @@ function _completeSaveTransaction(){
       // Auto-lock on save — no confirm needed, just mark it locked silently
       if (isAutoGenerated) t.manuallyEdited = true;
       const oldDate = t.date;
+      const _oldGoalId = t.goalId, _oldAmt = +t.amount || 0, _wasSav = t.category === '💰 Savings';
       t.date = date;
       t.month = month;
       t.type = document.getElementById('tx_type').value;
@@ -11523,6 +11555,12 @@ function _completeSaveTransaction(){
       if (!isAutoGenerated) t.tags = document.getElementById('tx_tags').value;
       t.friendTag = document.getElementById('tx_friend').value;
       t.bonusEntryId = bonusEntryId || null;
+
+      // ── Savings → goal link: undo the old contribution, apply the new one ──
+      if (_oldGoalId && _wasSav) _applySavingToGoal(_oldGoalId, -_oldAmt);
+      const _newGoalId = _resolveTxGoalLink(date);
+      if (_newGoalId) { t.goalId = _newGoalId; _txGoalMsg = _applySavingToGoal(_newGoalId, t.amount) || ''; }
+      else delete t.goalId;
 
       // ── Always sync the edited tx back into the mirror so changes persist ──
       // This is critical for recurring-template and other auto-generated tx
@@ -11595,7 +11633,9 @@ function _completeSaveTransaction(){
       })();
       toast(wasRecurring ? '🔒 Transaction updated & locked ✓' : 'Transaction updated ✓');
     }
-    saveDB(); closeModal('txModal'); renderPage(currentPage);
+    saveDB(); closeModal('txModal');
+    if (_txGoalMsg) { toast('Updated ✓ ' + _txGoalMsg); _txGoalMsg = ''; }
+    renderPage(currentPage);
     return;
   }
 
@@ -11620,6 +11660,11 @@ function _completeSaveTransaction(){
     friendTag: document.getElementById('tx_friend').value,
     bonusEntryId: bonusEntryId || null,
   };
+  // Savings → goal link (also creates a new goal / certificate goal when chosen)
+  {
+    const _gid = _resolveTxGoalLink(date);
+    if (_gid) { t.goalId = _gid; _txGoalMsg = _applySavingToGoal(_gid, t.amount) || ''; }
+  }
 
   // When in 'all years' view OR when transaction belongs to a different year than currently active,
   // route transaction directly into the correct year bucket in _mirror
@@ -11691,6 +11736,7 @@ function _completeSaveTransaction(){
   }
 
   saveDB(); closeModal('txModal');
+  if (_txGoalMsg) { toast('Saved ✓ ' + _txGoalMsg); _txGoalMsg = ''; }
   renderPage(currentPage);
 }
 
@@ -11702,13 +11748,15 @@ function openGoalModal(){
   document.getElementById('goal_start').value='';
   document.getElementById('goal_due').value='';
   document.getElementById('goal_achieved').value='';
-  document.getElementById('goal_certcost').value='';
   document.getElementById('goal_notes').value='';
   document.getElementById('goal_monthly_save').value='';
   document.getElementById('goal_savings_preview').style.display='none';
 
   _goalSubtasks=[];
   _renderSubtaskList();
+  try{ _refreshAllCustomSelects(); }catch(e){}
+  _gxDraft={};
+  goalApplyCategory(document.getElementById('goal_cat').value, {}, false);
   openModal('goalModal');
 }
 // ─── GOAL MODAL HELPERS ────────────────────────────────────────────────────────
@@ -11815,9 +11863,13 @@ function _persistGoals() {
 
 function saveGoal(){
   const id = +document.getElementById('goal_id').value||null;
-  const target = +document.getElementById('goal_target').value||0;
-  const saved  = +document.getElementById('goal_saved').value||0;
-  const progressPct = target > 0 ? Math.min(100, Math.round((saved/target)*100)) : 0;
+  const _moneyOn = document.getElementById('goal_target_grp').style.display !== 'none';
+  const _cat = document.getElementById('goal_cat').value;
+  const extra = _collectFields('gx', _goalSchema(_cat).fields);
+  const certCost = +extra.certCost || 0; delete extra.certCost;
+  const target = _moneyOn ? (+document.getElementById('goal_target').value||0) : 0;
+  const saved  = _moneyOn ? (+document.getElementById('goal_saved').value||0) : 0;
+  let progressPct = target > 0 ? Math.min(100, Math.round((saved/target)*100)) : 0;
   const g = {
     id: id||Date.now(),
     name:       document.getElementById('goal_name').value,
@@ -11829,13 +11881,15 @@ function saveGoal(){
     start:      document.getElementById('goal_start').value,
     due:        document.getElementById('goal_due').value,
     achievedDate: (function(){ const st=document.getElementById('goal_status').value; const v=document.getElementById('goal_achieved').value; return st.includes('Achieved') ? (v || _ceToday()) : ''; })(),
-    certCost:   +document.getElementById('goal_certcost').value || 0,
+    certCost,
+    extra,
     certTxId:   ((DB.goals.find(x=>x.id===id)||{}).certTxId) || undefined,
     priority:   document.getElementById('goal_priority').value,
-    monthlySave: +document.getElementById('goal_monthly_save').value||0,
+    monthlySave: _moneyOn ? (+document.getElementById('goal_monthly_save').value||0) : 0,
     notes:      document.getElementById('goal_notes').value,
     subtasks:   JSON.parse(JSON.stringify(_goalSubtasks)),
   };
+  if(!_moneyOn){ const _p=_goalPct(g); if(_p!=null) g.progressPct=Math.round(_p); }
   const _certRes = _syncGoalCertLedger(g);
   if(id){ const idx=DB.goals.findIndex(x=>x.id===id); if(idx>=0) DB.goals[idx]=g; else DB.goals.push(g); }
   else DB.goals.push(g);
@@ -12000,7 +12054,7 @@ function saveUpdateSavings() {
   const target = +DB.goals[idx].target || 0;
   DB.goals[idx].saved = newSaved;
   DB.goals[idx].progressPct = target > 0 ? Math.min(100, Math.round((newSaved / target) * 100)) : 0;
-  if (DB.goals[idx].progressPct >= 100) DB.goals[idx].status = '✅ Achieved';
+  if (DB.goals[idx].progressPct >= 100 && !(+DB.goals[idx].certCost > 0)) DB.goals[idx].status = '✅ Achieved';
   // Reflect the added amount in the ledger's 💰 Savings category so it counts
   // toward Net Saved / Year Comparison (only when saved amount increases —
   // a downward correction doesn't retroactively remove a past transaction).
@@ -12897,6 +12951,346 @@ function renderDashCalendar() {
   }
 }
 
+// ─── TYPE-SPECIFIC FIELDS (Goals by category · Learning by type) ───────────────
+// Each category / type shows only the fields that make sense for it.
+const GOAL_SCHEMAS = {
+  '🏠 Home': { money:true, tl:'Budget (MAD)', sl:'Saved so far (MAD)', al:'Completed on 🏆', fields:[
+    {k:'location', l:'Room / Location', ph:'Living room, Kitchen…'},
+    {k:'vendor',   l:'Vendor / Contractor', ph:'Store or contractor'},
+    {k:'stage',    l:'Purchase stage', t:'select', opts:['Researching','Quote received','Ordered','Delivered / Done']} ]},
+  '🚗 Personal': { money:false, al:'Achieved on 🏆', fields:[
+    {k:'motivation', l:'Why it matters', full:true},
+    {k:'nextStep',   l:'Next step', full:true} ]},
+  '📚 Education': { money:false, al:'Date of completion 🏆', fields:[
+    {k:'kind',     l:'Credential type', t:'select', opts:['Certification','Degree','Course','Language','Other']},
+    {k:'provider', l:'Issuer / Provider', ph:'Cisco, CompTIA, Coursera…'},
+    {k:'certCost', l:'Exam / course price (MAD) → ledger', s:'Price', t:'number', ph:'e.g. 3500'},
+    {k:'examDate', l:'Exam date', t:'date'},
+    {k:'expiry',   l:'Expiration date', t:'date'},
+    {k:'credId',   l:'Credential ID', ph:'Optional'} ]},
+  '💰 Financial': { money:true, tl:'Target (MAD)', sl:'Saved (MAD)', al:'Reached on 🏆', fields:[
+    {k:'kind',    l:'Type', t:'select', opts:['Emergency fund','Investment','Debt payoff','Big purchase','Other']},
+    {k:'account', l:'Account / Where kept', ph:'Bank, broker…'} ]},
+  '🏋️ Health': { money:false, al:'Achieved on 🏆', fields:[
+    {k:'metric',   l:'What you track', ph:'Weight, 5K time, steps…'},
+    {k:'unit',     l:'Unit', ph:'kg, min, km…'},
+    {k:'startVal', l:'Starting value', t:'number'},
+    {k:'curVal',   l:'Current value', t:'number'},
+    {k:'tgtVal',   l:'Target value', t:'number'},
+    {k:'freq',     l:'Routine', ph:'e.g. 3× / week'} ]},
+  '✈️ Travel': { money:true, tl:'Trip budget (MAD)', sl:'Saved so far (MAD)', al:'Trip completed 🏆', fields:[
+    {k:'destination', l:'Where to', ph:'City / country'},
+    {k:'departure',   l:'Departure date', t:'date'},
+    {k:'returnDate',  l:'Return date', t:'date'},
+    {k:'travelers',   l:'Travelers', t:'number'},
+    {k:'booking',     l:'Booking status', t:'select', opts:['Not booked','Flights booked','Hotel booked','Everything booked']} ]}
+};
+const _GOAL_DEFAULT = { money:true, tl:'Target (MAD)', sl:'Saved/Done (MAD)', al:'Achieved Date 🏆', fields:[] };
+
+const LEARN_SCHEMAS = {
+  '🎓 Course': { al:'Platform / Instructor', fields:[
+    {k:'hours',    l:'Total hours', s:'h', t:'number'},
+    {k:'progress', l:'Progress %', s:'Progress', t:'number'},
+    {k:'link',     l:'Course link', ph:'https://…'},
+    {k:'doneDate', l:'Completion date', s:'Done', t:'date'} ]},
+  '📖 Book': { al:'Author', fields:[
+    {k:'pages',    l:'Total pages', t:'number'},
+    {k:'pagesRead',l:'Pages read', t:'number'},
+    {k:'doneDate', l:'Finished on', s:'Finished', t:'date'} ]},
+  '🎙️ Podcast': { al:'Show / Host', fields:[
+    {k:'episode',  l:'Episode', ph:'#42 – Title'},
+    {k:'duration', l:'Duration (min)', s:'min', t:'number'},
+    {k:'link',     l:'Link', ph:'Spotify, YouTube…'} ]},
+  '📹 Video': { al:'Channel / Platform', fields:[
+    {k:'duration', l:'Duration (min)', s:'min', t:'number'},
+    {k:'link',     l:'Link', ph:'https://…'} ]},
+  '🏅 Certification': { al:'Issuer', fields:[
+    {k:'certCost',  l:'Exam price (MAD) → ledger', s:'Price', t:'number'},
+    {k:'examDate',  l:'Exam date', s:'Exam', t:'date'},
+    {k:'certDate',  l:'Date of completion 🎓', s:'Completed', t:'date'},
+    {k:'certExpiry',l:'Expiration date', s:'Expires', t:'date'},
+    {k:'credId',    l:'Credential ID', s:'ID'} ]}
+};
+const _LEARN_DEFAULT = { al:'Author / Platform', fields:[ {k:'link', l:'Link', ph:'https://…'} ] };
+const _LEARN_KEYS = [...new Set(Object.values(LEARN_SCHEMAS).flatMap(sc=>sc.fields.map(f=>f.k)).concat(['link']))];
+
+function _fieldsHtml(prefix, fields, vals){
+  vals = vals || {};
+  return fields.map(f=>{
+    const v = vals[f.k]; const val = (v==null ? '' : v);
+    let ctl;
+    if(f.t==='select') ctl = `<select class="form-input" id="${prefix}_${f.k}"><option value="">—</option>${f.opts.map(o=>`<option${o===val?' selected':''}>${_ceEsc(o)}</option>`).join('')}</select>`;
+    else ctl = `<input class="form-input" id="${prefix}_${f.k}" type="${f.t||'text'}" ${f.t==='number'?'step="any"':''} placeholder="${_ceEsc(f.ph||'')}" value="${_ceEsc(val)}"/>`;
+    return `<div class="form-group${f.full?' full':''}"><label class="form-label">${f.l}</label>${ctl}</div>`;
+  }).join('');
+}
+function _collectFields(prefix, fields){
+  const o = {};
+  fields.forEach(f=>{
+    const el = document.getElementById(prefix+'_'+f.k);
+    if(!el || el.value==='' ) return;
+    o[f.k] = f.t==='number' ? +el.value : el.value;
+  });
+  return o;
+}
+
+// ── Goals ──
+let _gxDraft = {}, _gxCat = null;
+function _goalSchema(cat){ return GOAL_SCHEMAS[cat] || _GOAL_DEFAULT; }
+function _isMoneyGoal(g){ return !!(_goalSchema(g.cat).money || +g.target>0 || +g.saved>0 || +g.monthlySave>0); }
+function goalApplyCategory(cat, vals, forceMoney){
+  const sc = _goalSchema(cat);
+  _gxCat = cat;
+  const showMoney = sc.money || !!forceMoney;
+  ['goal_target_grp','goal_saved_grp','goal_savings_link_group'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display = showMoney ? '' : 'none'; });
+  document.getElementById('goal_target_label').textContent = sc.tl || 'Target (MAD)';
+  document.getElementById('goal_saved_label').textContent  = sc.sl || 'Saved/Done (MAD)';
+  document.getElementById('goal_achieved_label').textContent = sc.al || 'Achieved Date 🏆';
+  document.getElementById('goal_extra_fields').innerHTML = _fieldsHtml('gx', sc.fields, vals || _gxDraft[cat] || {});
+}
+function goalCatChanged(){
+  if(_gxCat) _gxDraft[_gxCat] = _collectFields('gx', _goalSchema(_gxCat).fields);
+  const cat = document.getElementById('goal_cat').value;
+  const money = (+document.getElementById('goal_target').value||0) || (+document.getElementById('goal_saved').value||0) || (+document.getElementById('goal_monthly_save').value||0);
+  goalApplyCategory(cat, null, money);
+}
+function _goalPct(g){
+  if((g.status||'').includes('Achieved')) return 100;
+  const e = g.extra || {};
+  if(e.startVal!=null && e.curVal!=null && e.tgtVal!=null && e.tgtVal!==e.startVal)
+    return Math.max(0, Math.min(100, ((e.curVal-e.startVal)/(e.tgtVal-e.startVal))*100));
+  if(g.subtasks && g.subtasks.length) return (g.subtasks.filter(x=>x.done).length/g.subtasks.length)*100;
+  return null;
+}
+function _goalChips(g){
+  const sc = _goalSchema(g.cat), e = g.extra || {};
+  const parts = [];
+  if(sc===GOAL_SCHEMAS['🏋️ Health'] && (e.metric||e.curVal!=null)){
+    const u = e.unit ? ' '+e.unit : '';
+    parts.push(`📈 ${_ceEsc(e.metric||'Progress')}: ${e.startVal!=null?e.startVal+' → ':''}<b>${e.curVal!=null?e.curVal:'?'}</b>${e.tgtVal!=null?' → '+e.tgtVal:''}${u}`);
+    if(e.freq) parts.push('🔁 '+_ceEsc(e.freq));
+  } else {
+    sc.fields.forEach(f=>{
+      if(f.k==='certCost'){ return; }
+      if(e[f.k]!=null && e[f.k]!=='') parts.push(`${_ceEsc(f.s||f.l)}: <b>${_ceEsc(e[f.k])}</b>`);
+    });
+  }
+  if(+g.certCost>0){
+    const done=(g.status||'').includes('Achieved');
+    parts.push(`💳 Price: <b>${fmtC(+g.certCost)}</b>${g.certTxId?' · <span style="color:var(--surplus)">logged to ledger ✓</span>':done?'':' · logs to ledger when completed'}`);
+  }
+  return parts.length ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11px;font-family:'DM Mono',monospace;color:var(--text3)">${parts.map(x=>`<span>${x}</span>`).join('')}</div>` : '';
+}
+
+// ── Learning ──
+let _lxDraft = {}, _lxType = null;
+function _learnSchema(t){ return LEARN_SCHEMAS[t] || _LEARN_DEFAULT; }
+function learnApplyType(type, vals){
+  const sc = _learnSchema(type);
+  _lxType = type;
+  document.getElementById('learn_author_label').textContent = sc.al;
+  document.getElementById('learn_extra_fields').innerHTML = _fieldsHtml('lx', sc.fields, vals || _lxDraft[type] || {});
+}
+function learnTypeChanged(){
+  if(_lxType) _lxDraft[_lxType] = _collectFields('lx', _learnSchema(_lxType).fields);
+  learnApplyType(document.getElementById('learn_type').value, null);
+}
+function _learnSummary(it){
+  const sc=_learnSchema(it.type); const parts=[];
+  if(it.type==='📖 Book'){
+    if(it.pages) parts.push(`${it.pagesRead||0}/${it.pages} pages (${Math.min(100,Math.round(((it.pagesRead||0)/it.pages)*100))}%)`);
+    if(it.doneDate) parts.push('Finished '+it.doneDate);
+  } else {
+    sc.fields.forEach(f=>{
+      const v=it[f.k]; if(v==null||v==='') return;
+      if(f.k==='link') return;
+      if(f.k==='certCost') parts.push(fmtC(+v));
+      else if(f.t==='number') parts.push(`${v}${f.s?(f.s==='Progress'?'%':' '+f.s):''}`);
+      else parts.push(`${f.s||f.l}: ${v}`);
+    });
+  }
+  const link = it.link ? ` <a href="${_ceEsc(it.link)}" target="_blank" rel="noopener" style="color:var(--accent)">🔗</a>` : '';
+  return (parts.length||link) ? `<div style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace;margin-top:3px">${parts.map(_ceEsc).join(' · ')}${link}</div>` : '';
+}
+function _syncLearningLedger(it){
+  const cost=+it.certCost||0, done=(it.status||'').includes('Completed');
+  const date=it.certDate||_ceToday();
+  const desc='Certification: '+(it.title||'Certificate');
+  if(done && cost>0){
+    if(it.certTxId){
+      const f=_findLedgerTx(it.certTxId);
+      if(f){ f.t.amount=cost; f.t.desc=desc; f.t.date=date; f.t.month=MO_NAMES[+date.slice(5,7)-1]+' '+date.slice(0,4); return 'updated'; }
+    }
+    it.certTxId=_addSavingsTransaction(cost,desc,{category:'📚 Education',tags:'certification',date,method:'💳 Card'});
+    return 'added';
+  }
+  if(it.certTxId){ _removeLedgerTx(it.certTxId); delete it.certTxId; return 'removed'; }
+  return null;
+}
+
+// ─── SAVINGS ENTRY → GOAL / CERTIFICATE SYNC ───────────────────────────────────
+// A 💰 Savings expense can be linked to a goal (tx.goalId). The signed amount is added
+// to goal.saved; editing or deleting the entry reverses/re-applies it. Savings can
+// also create a brand-new goal or certificate goal on the spot.
+function _txIsSavingsForm(){
+  return document.getElementById('tx_type').value==='💸 Expense' && document.getElementById('tx_category').value==='💰 Savings';
+}
+function populateTxGoalDropdown(selectedId){
+  const sel=document.getElementById('tx_goal_id'); if(!sel) return;
+  const keep = selectedId!==undefined ? String(selectedId||'') : sel.value;
+  const goals=(DB.goals||[]).filter(g=>g.name && (!(g.status||'').includes('Achieved') || g.id===+selectedId) && (_isMoneyGoal(g) || +g.certCost>0));
+  const opt=(v,t)=>`<option value="${v}">${_ceEsc(t)}</option>`;
+  const lbl=g=>{
+    const tgt=+g.target || +g.certCost || 0;
+    return (+g.certCost>0?'🎓 ':'🎯 ')+g.name+(tgt>0?`  —  ${fmtC(+g.saved||0,0)} / ${fmtC(tgt,0)}`:(+g.saved>0?`  —  ${fmtC(+g.saved,0)}`:''));
+  };
+  sel.innerHTML = opt('','💰 General savings (no goal)')
+    + goals.map(g=>opt(g.id,lbl(g))).join('')
+    + opt('__new__','➕ New goal from this saving…')
+    + opt('__newcert__','🎓 New certificate goal from this saving…');
+  sel.value = [...sel.options].some(o=>o.value===keep) ? keep : '';
+  const cs=document.getElementById('tx_ng_cat');
+  if(cs){ const cv=cs.value; cs.innerHTML=[..._OPT_DEFAULTS.goal_cat,..._customOpts('goal_cat')].filter(c=>c!=='📚 Education').map(c=>opt(c,c)).join(''); if(cv) cs.value=cv; }
+  txGoalChanged();
+}
+function txGoalChanged(){
+  const v=document.getElementById('tx_goal_id').value;
+  const box=document.getElementById('tx_newgoal_box');
+  const isNew=(v==='__new__'||v==='__newcert__'), isCert=v==='__newcert__';
+  box.style.display=isNew?'':'none';
+  if(isNew){
+    document.getElementById('tx_ng_name_label').textContent=isCert?'Certificate name':'New goal name';
+    document.getElementById('tx_ng_name').placeholder=isCert?'e.g. CCNP Enterprise':'e.g. Japan trip';
+    document.getElementById('tx_ng_target_label').textContent=isCert?'Certificate price (MAD) *':'Target (MAD)';
+    document.getElementById('tx_ng_cat_wrap').style.display=isCert?'none':'';
+    const n=document.getElementById('tx_ng_name'); if(!n.value) n.value=document.getElementById('tx_desc').value||'';
+  }
+}
+function resetTxGoalLink(){
+  ['tx_ng_name','tx_ng_target','tx_ng_due'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  const sel=document.getElementById('tx_goal_id'); if(sel) sel.value='';
+  const box=document.getElementById('tx_newgoal_box'); if(box) box.style.display='none';
+}
+function _validateTxGoalLink(){
+  if(!_txIsSavingsForm()) return true;
+  const v=document.getElementById('tx_goal_id').value;
+  if(v!=='__new__' && v!=='__newcert__') return true;
+  if(!document.getElementById('tx_ng_name').value.trim()){ toast('⚠️ Give the new goal a name'); document.getElementById('tx_ng_name').focus(); return false; }
+  if(v==='__newcert__' && !(+document.getElementById('tx_ng_target').value>0)){ toast('⚠️ Enter the certificate price'); document.getElementById('tx_ng_target').focus(); return false; }
+  return true;
+}
+// Returns the goal id to link (creating a new goal when asked), or null.
+function _resolveTxGoalLink(date){
+  if(!_txIsSavingsForm()) return null;
+  const v=document.getElementById('tx_goal_id').value;
+  if(!v) return null;
+  if(v==='__new__' || v==='__newcert__'){
+    const isCert=v==='__newcert__';
+    const target=+document.getElementById('tx_ng_target').value||0;
+    const g={ id:Date.now()+Math.floor(Math.random()*1000),
+      name:document.getElementById('tx_ng_name').value.trim(),
+      cat:isCert?'📚 Education':(document.getElementById('tx_ng_cat').value||'💰 Financial'),
+      status:'🔄 In Progress', target, saved:0, progressPct:0, start:date,
+      due:document.getElementById('tx_ng_due').value||'', achievedDate:'',
+      certCost:isCert?target:0, extra:isCert?{kind:'Certification'}:{},
+      priority:'🟡 Medium', monthlySave:0, notes:'Created from a savings entry', subtasks:[] };
+    DB.goals.push(g);
+    return g.id;
+  }
+  const id=+v; return DB.goals.some(g=>g.id===id) ? id : null;
+}
+// delta is signed: positive = money set aside, negative = withdrawn
+let _txGoalMsg='';
+function _applySavingToGoal(goalId, delta){
+  const g=(DB.goals||[]).find(x=>x.id===goalId); if(!g) return null;
+  const before=+g.saved||0;
+  g.saved=Math.max(0,before+(+delta||0));
+  if(!(+g.target>0) && +g.certCost>0) g.target=+g.certCost;
+  const target=+g.target||0;
+  g.progressPct=target>0?Math.min(100,Math.round((g.saved/target)*100)):0;
+  const isCert=+g.certCost>0;
+  let note='';
+  if(target>0 && g.saved>=target && before<target){
+    if(isCert) note=' · fully funded 🎉 — mark it ✅ Complete after the exam';
+    else if(!(g.status||'').includes('Achieved')){ g.status='✅ Achieved'; g.achievedDate=_ceToday(); note=' · goal achieved 🎉'; }
+  } else if(target>0 && g.saved<target && before>=target && !isCert && (g.status||'').includes('Achieved')){
+    g.status='🔄 In Progress'; g.achievedDate='';
+  }
+  _persistGoals();
+  return `${(+delta||0)>=0?'+':'−'}${fmtC(Math.abs(+delta||0),0)} → “${g.name}” (${g.progressPct}%)${note}`;
+}
+
+// ─── CUSTOM OPTIONS for Goal Category / Learning Type / Learning Category ───
+// Defaults are fixed; anything you add is stored in DB.settings.customOpts and
+// appears in the dropdown (with a small "＋ Add / manage" panel under it).
+const _OPT_DEFAULTS = {
+  goal_cat:   ['🏠 Home','🚗 Personal','📚 Education','💰 Financial','🏋️ Health','✈️ Travel'],
+  learn_type: ['🎓 Course','📖 Book','🎙️ Podcast','📹 Video','🏅 Certification'],
+  learn_cat:  ['💻 Tech','🔒 Security','💰 Finance','📚 General']
+};
+const _OPT_LABELS = { goal_cat:'category', learn_type:'type', learn_cat:'category' };
+function _customOpts(k){
+  if(!DB.settings) DB.settings = {};
+  if(!DB.settings.customOpts) DB.settings.customOpts = {};
+  if(!Array.isArray(DB.settings.customOpts[k])) DB.settings.customOpts[k] = [];
+  return DB.settings.customOpts[k];
+}
+function refreshCustomSelect(k){
+  const sel = document.getElementById(k);
+  if(!sel) return;
+  const cur = sel.value;
+  const list = [..._OPT_DEFAULTS[k], ..._customOpts(k)];
+  if(cur && !list.includes(cur)) list.push(cur);
+  sel.innerHTML = '';
+  list.forEach(o=>{ const op=document.createElement('option'); op.textContent=o; op.value=o; sel.appendChild(op); });
+  sel.value = cur || list[0];
+  let mgr = document.getElementById(k+'_mgr');
+  if(!mgr){
+    mgr = document.createElement('div');
+    mgr.id = k+'_mgr';
+    mgr.style.cssText = 'margin-top:6px';
+    sel.insertAdjacentElement('afterend', mgr);
+  }
+  const open = mgr.dataset.open==='1';
+  const customs = _customOpts(k);
+  const chips = customs.map(o=>`<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;margin:3px 4px 0 0;background:var(--surface2);border:1px solid var(--border2);border-radius:12px;font-size:11px;color:var(--text2)">${_ceEsc(o)}<button type="button" title="Remove" onclick="deleteCustomOpt('${k}',${JSON.stringify(o).replace(/"/g,'&quot;')})" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:11px;padding:0 0 0 2px">✕</button></span>`).join('');
+  mgr.innerHTML = `<a href="#" onclick="toggleCustomOptPanel('${k}');return false" style="font-size:11px;color:var(--accent);font-family:'DM Mono',monospace;text-decoration:none">${open?'▾':'＋'} Add / manage ${_OPT_LABELS[k]}s</a>
+    <div style="display:${open?'block':'none'};margin-top:6px">
+      <div style="display:flex;gap:6px"><input class="form-input" id="${k}_new" placeholder="e.g. 🧪 Lab, 🎧 Audiobook…" style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomOpt('${k}')}"/><button type="button" class="btn-save" style="padding:6px 14px" onclick="addCustomOpt('${k}')">Add</button></div>
+      <div>${chips}</div>
+    </div>`;
+}
+function toggleCustomOptPanel(k){
+  const mgr = document.getElementById(k+'_mgr');
+  mgr.dataset.open = mgr.dataset.open==='1' ? '0' : '1';
+  refreshCustomSelect(k);
+  if(mgr.dataset.open==='1'){ const i=document.getElementById(k+'_new'); if(i) i.focus(); }
+}
+function addCustomOpt(k){
+  const inp = document.getElementById(k+'_new');
+  const v = (inp.value||'').trim();
+  if(!v) return;
+  const all = [..._OPT_DEFAULTS[k], ..._customOpts(k)];
+  if(!all.includes(v)) _customOpts(k).push(v);
+  saveDB();
+  const sel = document.getElementById(k);
+  refreshCustomSelect(k);
+  sel.value = v;
+  sel.dispatchEvent(new Event('change'));
+  document.getElementById(k+'_new').value = '';
+  document.getElementById(k+'_new').focus();
+}
+function deleteCustomOpt(k, v){
+  DB.settings.customOpts[k] = _customOpts(k).filter(x=>x!==v);
+  saveDB();
+  const sel = document.getElementById(k);
+  const _wasSel = sel.value===v;
+  if(_wasSel) sel.value = _OPT_DEFAULTS[k][0];
+  refreshCustomSelect(k);
+  if(_wasSel) sel.dispatchEvent(new Event('change'));
+}
+function _refreshAllCustomSelects(){ Object.keys(_OPT_DEFAULTS).forEach(k=>{ try{ refreshCustomSelect(k); }catch(e){ console.warn(e); } }); }
+
 // ─── CALENDAR EVENTS (special events + auto-sync with Wishlist / Goals / Study) ───
 // Single source of truth: purchases live in DB.wishlist, achievements in DB.goals,
 // certificates in DB.learning. Only "special" events are stored in DB.calendarEvents.
@@ -12919,9 +13313,18 @@ function getCalendarEvents(){
       if(d) out.push({date:d, icon:'🏆', title:'Goal achieved: '+g.name, src:'goal', id:g.id, page:'goals'});
     }
   });
+  (DB.goals||[]).forEach(g=>{
+    const ex=g.extra||{}, done=(g.status||'').includes('Achieved');
+    if(ex.expiry)   out.push({date:ex.expiry,   icon:'⏰', title:'Expires: '+g.name, src:'goal', id:g.id, page:'goals'});
+    if(ex.examDate && !done) out.push({date:ex.examDate, icon:'📝', title:'Exam: '+g.name, src:'goal', id:g.id, page:'goals'});
+    if(ex.departure) out.push({date:ex.departure, icon:'✈️', title:'Trip: '+(ex.destination||g.name), src:'goal', id:g.id, page:'goals'});
+  });
   (DB.learning||[]).forEach(l=>{
     if(l.certDate)
       out.push({date:l.certDate, icon:'🎓', title:'Certified: '+l.title, src:'study', id:l.id, page:'learning'});
+    if(l.certExpiry) out.push({date:l.certExpiry, icon:'⏰', title:'Expires: '+l.title, src:'study', id:l.id, page:'learning'});
+    if(l.examDate && !l.certDate) out.push({date:l.examDate, icon:'📝', title:'Exam: '+l.title, src:'study', id:l.id, page:'learning'});
+    if(l.doneDate) out.push({date:l.doneDate, icon:l.type==='📖 Book'?'📖':'✅', title:'Finished: '+l.title, src:'study', id:l.id, page:'learning'});
   });
   return out;
 }
@@ -13038,11 +13441,11 @@ function saveCalEvent(){
     const wantGoal=checked('ce_s_goal'), wantStudy=checked('ce_s_study');
     const price=+document.getElementById('ce_amount').value||0;
     let goalObj=null;
-    if(wantGoal){ goalObj=newGoal(title,'📚 Education',{certCost:price}); _syncGoalCertLedger(goalObj); DB.goals.push(goalObj); _persistGoals(); }
+    if(wantGoal){ goalObj=newGoal(title,'📚 Education',{certCost:price,extra:Object.assign({kind:'Certification'},issuer?{provider:issuer}:{},expiry?{expiry}:{})}); _syncGoalCertLedger(goalObj); DB.goals.push(goalObj); _persistGoals(); }
     let studyTx=null;
     if(price>0 && !wantGoal){ studyTx=_addSavingsTransaction(price,'Certification: '+title,{category:'📚 Education',tags:'certification',date,method:'💳 Card'}); }
     if(wantStudy){
-      DB.learning.push({id:Date.now(),title,type:'🏅 Certification',author:issuer,cat:'💻 Tech',start:date,status:'✅ Completed',rating:'',rec:'Yes',takeaway:expiry?('Expires '+expiry):'',notes,certDate:date,certExpiry:expiry||'',certCost:price,certTxId:studyTx||undefined});
+      DB.learning.push({id:Date.now(),title,type:'🏅 Certification',author:issuer,cat:'💻 Tech',start:date,status:'✅ Completed',rating:'',rec:'Yes',takeaway:expiry?('Expires '+expiry):'',notes,certDate:date,certExpiry:expiry||'',certCost:goalObj?0:price,certTxId:studyTx||undefined});
     }
     if(price>0 && (goalObj||studyTx)) extra=' · '+fmtC(price)+' logged to ledger';
     if(!wantStudy && !wantGoal){ DB.calendarEvents.push({id:Date.now(),date,title:'Certified: '+title,icon:'🎓',notes}); }
@@ -13279,13 +13682,53 @@ function saveLeave(){
   saveDB(); closeModal('leaveEntryModal'); renderLeave(); toast('Leave logged ✓');
 }
 
-function openLearningModal(){ document.getElementById('learn_id').value=''; document.getElementById('learn_certdate').value=''; openModal('learningModal'); }
+function openLearningModal(){
+  document.getElementById('learningModalTitle').textContent='Add Learning Item';
+  document.getElementById('learn_id').value='';
+  ['learn_title','learn_author','learn_start','learn_rating','learn_takeaway','learn_notes'].forEach(id=>{ document.getElementById(id).value=''; });
+  try{ _refreshAllCustomSelects(); }catch(e){}
+  _lxDraft={};
+  learnApplyType(document.getElementById('learn_type').value, {});
+  openModal('learningModal');
+}
+function editLearning(id){
+  const it=DB.learning.find(x=>x.id===id); if(!it) return;
+  try{ _refreshAllCustomSelects(); }catch(e){}
+  document.getElementById('learningModalTitle').textContent='Edit Learning Item';
+  document.getElementById('learn_id').value=id;
+  document.getElementById('learn_title').value=it.title||'';
+  document.getElementById('learn_type').value=it.type||'';
+  document.getElementById('learn_author').value=it.author||'';
+  document.getElementById('learn_cat').value=it.cat||'';
+  document.getElementById('learn_status').value=it.status||'';
+  document.getElementById('learn_start').value=it.start||'';
+  document.getElementById('learn_rating').value=it.rating||'';
+  document.getElementById('learn_rec').value=it.rec||'Yes';
+  document.getElementById('learn_takeaway').value=it.takeaway||'';
+  document.getElementById('learn_notes').value=it.notes||'';
+  _lxDraft={};
+  learnApplyType(it.type, it);
+  openModal('learningModal');
+}
 function saveLearning(){
   const id = +document.getElementById('learn_id').value||null;
-  const item = {id:id||Date.now(),title:document.getElementById('learn_title').value,type:document.getElementById('learn_type').value,author:document.getElementById('learn_author').value,cat:document.getElementById('learn_cat').value,start:document.getElementById('learn_start').value,status:document.getElementById('learn_status').value,rating:document.getElementById('learn_rating').value,rec:document.getElementById('learn_rec').value,takeaway:document.getElementById('learn_takeaway').value,notes:document.getElementById('learn_notes').value,certDate:document.getElementById('learn_certdate').value||''};
+  const type = document.getElementById('learn_type').value;
+  const vals = _collectFields('lx', _learnSchema(type).fields);
+  const old = id ? DB.learning.find(x=>x.id===id) : null;
+  const item = Object.assign({}, old||{}, {
+    id:id||Date.now(), title:document.getElementById('learn_title').value, type,
+    author:document.getElementById('learn_author').value, cat:document.getElementById('learn_cat').value,
+    start:document.getElementById('learn_start').value, status:document.getElementById('learn_status').value,
+    rating:document.getElementById('learn_rating').value, rec:document.getElementById('learn_rec').value,
+    takeaway:document.getElementById('learn_takeaway').value, notes:document.getElementById('learn_notes').value
+  });
+  _LEARN_KEYS.forEach(k=>{ delete item[k]; });
+  Object.assign(item, vals);
+  const _r = _syncLearningLedger(item);
   if(id){ const i=DB.learning.findIndex(x=>x.id===id); if(i>=0) DB.learning[i]=item; else DB.learning.push(item); }
   else DB.learning.push(item);
-  saveDB(); closeModal('learningModal'); renderLearning(); try{ renderDashCalendar(); }catch(e){} toast('Learning item saved ✓');
+  saveDB(); closeModal('learningModal'); renderLearning(); try{ renderDashCalendar(); }catch(e){}
+  toast(_r==='added' ? `Saved — ${fmtC(item.certCost)} logged to ledger ✓` : _r==='removed' ? 'Saved — certificate expense removed from ledger' : 'Learning item saved ✓');
 }
 
 // ─── IMPORT / EXPORT ────────────────────────────────────────────────────────
