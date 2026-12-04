@@ -6157,6 +6157,9 @@ function _lpFind(pos, N, av, preferAffordable){
     const pushCand = (s, e, i, j, cost, bridged, baseCost) => {
       const key = s + '-' + e; if (seen.has(key)) return; seen.add(key);
       const total = e - s + 1; cost = _lsR2(cost);
+      let hasHol = false;
+      for (let x = s; x <= e; x++) if (days[x].h && (Lp.weights[days[x].d.getDay()] || 0) > 0) { hasHol = true; break; }
+      if (!hasHol) return;   // plain weeks (weekend-only) are never suggested
       cands.push({ s, e, i, j, total, cost, ratio: total/cost, after: afterAt(j, cost), bridged, baseCost });
     };
     pushCand(s, e, i, j, acc, [], acc);
@@ -6185,9 +6188,15 @@ function _lpFind(pos, N, av, preferAffordable){
   }
   cands.sort((a,b) => (preferAffordable ? ((b.after>=0) - (a.after>=0)) : 0) || b.ratio - a.ratio || b.total - a.total || a.s - b.s);
   const picked = [];
+  // One plan per month: two suggestions that touch the same month compete for the same balance and
+  // the same stretch of work, so only the best-ranked one is kept (overlapping ones are dropped too).
+  const monthsOf = c => { const m = new Set(); for (let x = c.i; x <= c.j; x++) m.add(days[x].s.slice(0, 7)); return m; };
   for (const c of cands) {
     if (picked.length >= 8) break;
     if (picked.some(p => !(c.e < p.s || c.s > p.e))) continue;
+    const ms = monthsOf(c);
+    if (picked.some(p => { for (const m of ms) if (p._ms.has(m)) return true; return false; })) continue;
+    c._ms = ms;
     picked.push(c);
   }
   const enriched = picked.map(c => {
@@ -6208,8 +6217,23 @@ function _lpFind(pos, N, av, preferAffordable){
   const pool = preferAffordable && enriched.some(r => r.after >= 0) ? enriched.filter(r => r.after >= 0) : enriched;
   const maxRatio = Math.max(...pool.map(r => r.ratio));
   let best = enriched.filter(r => (r.hols.length || r.bridged.length) && r.ratio >= maxRatio * 0.88 && (!preferAffordable || r.after >= 0 || !pool.some(p => p.after >= 0)));
-  if (!best.length && enriched.length) best = [enriched[0]];
   return best.slice(0, 3);
+}
+// Months of the search range that actually contain holidays on working days (national + Islamic, estimated included)
+function _lpHolidayMonths(pos, av){
+  const w = getPolicyWeights(pos), map = {}, order = [];
+  const hc = {};
+  for (let d = new Date(av.from); d <= av.endD; d.setDate(d.getDate()+1)) {
+    const y = d.getFullYear();
+    if (!hc[y]) { try { hc[y] = getHolidaysForYear(y) || {}; } catch(e){ hc[y] = {}; } }
+    const h = hc[y][_lsFmt(d)];
+    if (!h || !(h.type==='fixed'||h.type==='islamic'||h.type==='islamic-pending')) continue;
+    if (!(w[d.getDay()] > 0)) continue;   // holiday on a weekend gives no extra day
+    const k = MO_NAMES[d.getMonth()] + ' ' + y;
+    if (!map[k]) { map[k] = { n:0, est:false }; order.push(k); }
+    map[k].n++; if (h.type === 'islamic-pending') map[k].est = true;
+  }
+  return order.map(k => `${k} (${map[k].n}${map[k].est ? ' 🕌~' : ''})`);
 }
 function lpSuggest(mode){
   const out = document.getElementById('lpResults'); if (!out) return;
@@ -6237,9 +6261,11 @@ function lpSuggest(mode){
   }
   if (N > 60) { out.innerHTML = note('Please enter 60 days or fewer.'); return; }
   const res = _lpFind(pos, N, av, mode === 'balance');
+  const hm = _lpHolidayMonths(pos, av);
+  const monthsLine = `<div style="font-size:11px;color:var(--text2);margin-bottom:10px;font-family:'DM Mono',monospace">🗓️ Months with extra free days: ${hm.length ? hm.join(' · ') : 'none in this range'}</div>`;
   window._lpRes = res;
-  if (!res.length) { out.innerHTML = summary + note(`No free slot found for ${N} leave days between ${_lsNice(av.from, true)} and ${_lsNice(av.endD, true)} (planned leave may be in the way). Try a longer period.`); return; }
-  out.innerHTML = summary + `<div style="font-size:11px;color:var(--text3);margin-bottom:8px;font-family:'DM Mono',monospace">Top pick${res.length>1?'s':''} for ${N} leave day${N!==1?'s':''} · only the best-value periods are shown${mode==='balance'?' (affordable first)':''}</div>` +
+  if (!res.length) { out.innerHTML = summary + monthsLine + note(`No holiday period fits ${N} leave days between ${_lsNice(av.from, true)} and ${_lsNice(av.endD, true)}. I only suggest periods around national or Islamic holidays, so try a longer search, a different month or another number of days.`); return; }
+  out.innerHTML = summary + monthsLine + `<div style="font-size:11px;color:var(--text3);margin-bottom:8px;font-family:'DM Mono',monospace">Top pick${res.length>1?'s':''} for ${N} leave day${N!==1?'s':''} · one best plan per month${mode==='balance'?' (affordable first)':''}</div>` +
     res.map((r, i) => {
       const ok = r.after >= 0;
       const rs = _lsParse(r.rs), re = _lsParse(r.re), ls = _lsParse(r.ls), le = _lsParse(r.le);
