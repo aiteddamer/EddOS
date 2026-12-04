@@ -5162,6 +5162,9 @@ const _debouncedFileSave = debounce(() => { _writeToFile(); }, 2000);
 
 function saveDB() {
   _simInited = false;
+  // refresh notifications once the change has been applied
+  clearTimeout(window._ntTimer);
+  window._ntTimer = setTimeout(() => { try { updateLeaveNotifications(); } catch(e){} }, 400);
   // Invalidate effective-days cache — leave/holiday data may have changed
   Object.keys(_effDaysMemo).forEach(k => delete _effDaysMemo[k]);
   if (!_mirror.config) _mirror.config = {};
@@ -5994,32 +5997,376 @@ function _lsNotifItems(){
   });
   return items;
 }
+// ── Notification centre: money + leave alerts (NOTIF-START) ─────────────────
+// To add a notification: push an item in _ntMoneyItems() or _ntAlertItems() with
+//   { id, ico, level:'danger'|'warn'|'info', title, sub, page, dismissible }
+// `id` must include the period it belongs to, so a closed alert can return later.
+const NT_RULES = {
+  subDaysBefore: 1,     // subscription debit warning
+  midMonthDay: 15,      // "no savings yet" from this day
+  monthEndDays: 3,      // "no savings" (pinned) in the last N days
+  firstWeekDays: 7,
+  salaryShare: 0.5,     // first-week spending limit, share of salary
+  diningTimes: 3,       // dining-out entries ...
+  diningWindow: 7,      // ... within this many days
+  noLogDays: 1          // days without a logged transaction
+};
+const NT_DINING = '🍽️ Dining Out';
+const NT_AUTO_TAGS = ['subscription','recurring-template','income-source'];
+function _ntMoney(n){ return typeof fmtC === 'function' ? fmtC(n) : fmt(n) + ' MAD'; }
+function _ntAllTx(){
+  const out = [];
+  if (activeYear === 'all') return DB.transactions || [];
+  Object.keys((_mirror && _mirror.years) || {}).forEach(y => {
+    if (+y !== +activeYear) out.push(...(_mirror.years[y].transactions || []));
+  });
+  out.push(...(DB.transactions || []));
+  return out;
+}
+// Next charge date on/after `from` (same billing rules as syncSubToLedger)
+function _ntNextCharge(s, from){
+  const day = v => /^\d{4}-\d{2}-\d{2}/.test(v||'') ? _lsParse(v) : null;
+  if (!s || s.status !== '🟢 Active' || s.tier === 'free' || !(+s.amount > 0)) return null;
+  const due = day(s.due);
+  const start = s.tier === 'trial' ? day(s.trialEnds) : (day(s.start) || due);
+  if (!start) return null;
+  const step = s.cycle === 'Annual' ? 12 : s.cycle === 'Quarterly' ? 3 : 1;
+  const billDay = (due || start).getDate();
+  let d = start;
+  for (let n = 1; d < from && n <= 600; n++) {
+    const m = new Date(start.getFullYear(), start.getMonth() + n*step, 1, 12);
+    const dim = new Date(m.getFullYear(), m.getMonth()+1, 0).getDate();
+    d = new Date(m.getFullYear(), m.getMonth(), Math.min(billDay, dim), 12);
+  }
+  const end = day(s.cancelledOn);
+  return (d < from || (end && d > end)) ? null : d;
+}
+function _ntMoneyItems(today){
+  const R = NT_RULES, items = [];
+  const y = today.getFullYear(), m = today.getMonth(), dom = today.getDate();
+  const month = MO_NAMES[m] + ' ' + y, mk = y + '-' + (m+1);
+  const lastDay = new Date(y, m+1, 0).getDate();
+  const all = _ntAllTx();
+  const sum = list => list.reduce((a,t) => a + (+t.amount||0), 0);
+
+  // 1. Subscription debited tomorrow
+  const target = new Date(y, m, dom + R.subDaysBefore, 12);
+  (DB.subscriptions || []).forEach(s => {
+    const d = _ntNextCharge(s, target);
+    if (d && _lsFmt(d) === _lsFmt(target)) items.push({ id:`sub|${s.id}|${_lsFmt(d)}`, ico:'💳', level:'warn', dismissible:false, page:'subs',
+      title:`${s.name} will be debited tomorrow`, sub:`${_ntMoney(+s.amount)} on ${_lsNice(d)}. Keep enough in your account.` });
+  });
+  if (!all.length) return items;   // brand-new account: nothing else to judge
+
+  const past = all.filter(t => t.date && _lsParse(t.date) <= today);
+  const monthTx = past.filter(t => t.month === month);
+  const spend = monthTx.filter(t => t.type === '💸 Expense' && t.category !== '💰 Savings');
+  const saved = sum(monthTx.filter(t => t.type === '💸 Expense' && t.category === '💰 Savings'));
+
+  // 2. No savings: mid-month (closable) and month end (pinned)
+  if (saved <= 0) {
+    if (dom > lastDay - R.monthEndDays) items.push({ id:`save-end|${mk}`, ico:'🚨', level:'danger', dismissible:false, page:'savings',
+      title:`No savings in ${MO_NAMES[m]}`, sub: dom === lastDay ? 'Today is the last day of the month.' : `Only ${lastDay - dom} day(s) left to put something aside.` });
+    else if (dom >= R.midMonthDay) items.push({ id:`save-mid|${mk}`, ico:'🐷', level:'warn', dismissible:true, page:'savings',
+      title:'No savings yet this month', sub:`Half of ${MO_NAMES[m]} has passed with nothing moved to Savings.` });
+  }
+
+  // 3. More than 50% of salary spent in the first week
+  let salary = (DB.incomeSources || []).filter(x => x.status === 'Active' && x.cat === '💼 Base Salary' && (x.freq || 'Monthly').trim() === 'Monthly')
+    .reduce((a,x) => a + (+x.monthly||0), 0);
+  if (!salary) salary = sum(monthTx.filter(t => t.type === '💰 Income' && t.category === '💼 Base Salary'));
+  const week1 = sum(spend.filter(t => _lsParse(t.date).getDate() <= R.firstWeekDays));
+  if (salary > 0 && week1 > salary * R.salaryShare) items.push({ id:`week1|${mk}`, ico:'🔥', level:'danger', dismissible:false, page:'budget',
+    title:`Over ${Math.round(R.salaryShare*100)}% of salary spent in week 1`, sub:`${_ntMoney(week1)} of ${_ntMoney(salary)} (${Math.round(week1/salary*100)}%) in the first ${R.firstWeekDays} days.` });
+
+  // 4. Eating out too often, or over the Dining Out budget
+  const since = new Date(y, m, dom - R.diningWindow + 1, 12);
+  const recent = past.filter(t => t.type === '💸 Expense' && t.category === NT_DINING && _lsParse(t.date) >= since);
+  const week = Math.floor((dom-1)/7);
+  if (recent.length >= R.diningTimes) items.push({ id:`dine|${mk}|${week}`, ico:'🍔', level:'warn', dismissible:true, page:'budget',
+    title:'You keep eating out', sub:`${recent.length} times in the last ${R.diningWindow} days, ${_ntMoney(sum(recent))} in total.` });
+  // 5. Nothing logged by hand recently (auto-generated entries don't count)
+  const manual = past.filter(t => NT_AUTO_TAGS.indexOf(t.tags) < 0).map(t => +_lsParse(t.date));
+  const last = manual.length ? new Date(Math.max(...manual)) : null;
+  const gap = last ? Math.round((today - last) / 864e5) : null;
+  if (!last || gap >= R.noLogDays) items.push({ id:`nolog|${_lsFmt(today)}`, ico:'📝', level:'info', dismissible:true, page:'budget',
+    title: last ? `No transactions logged for ${gap} day${gap === 1 ? '' : 's'}` : 'No transactions logged yet',
+    sub: last ? `Last entry: ${_lsNice(last)}. Add what you spent since then.` : 'Add your expenses to get accurate alerts.' });
+  return items;
+}
+// ── The 14-alert set (budget, income, pace, recurring, trials, loans, friends, goals, salary, big spend, long weekends, backup, good news) ──
+const NT_ALERTS = {
+  budgetWarnPct: 0.8,   // 1. category reaches this share of its budget
+  paceMinDay: 5,        // 4. don't judge the pace before this day of the month
+  trialDays: 3,         // 6. warn this many days before a trial starts charging
+  loanDays: 3,          // 7. warn this many days before an instalment
+  friendDays: 30,       // 8. money owed for longer than this
+  goalTolerance: 0.1,   // 9. allowed gap (10%) between expected and actual progress
+  bigTimes: 3,          // 11. purchase must be this many times the category median ...
+  bigMin: 100,          //     ... and at least this amount
+  bigSamples: 4,        //     ... with at least this many earlier purchases to compare
+  bigWindow: 7,         //     only purchases from the last N days
+  longAhead: 45,        // 12. look this many days ahead for holidays
+  backupDays: 7,        // 13. no backup for this many days
+  goodDays: 10,         // 14. show good news during the first N days of a month
+  streakMonths: 3       //     savings streak length
+};
+function _ntNoFriend(t){ return !(t.friendTag && String(t.friendTag).trim()); }
+function _ntIsSpend(t){ return t.type === '💸 Expense' && t.category !== '💰 Savings' && _ntNoFriend(t); }
+function _ntDiff(a, b){ return Math.round((a - b) / 864e5); }
+function _ntIn(n){ return n === 0 ? 'today' : n === 1 ? 'tomorrow' : 'in ' + n + ' days'; }
+function _ntMedian(a){ const s = a.slice().sort((x,y) => x-y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h-1] + s[h]) / 2; }
+function _ntAlertItems(today){
+  const A = NT_ALERTS, items = [];
+  const y = today.getFullYear(), m = today.getMonth(), dom = today.getDate();
+  const lastDay = new Date(y, m+1, 0).getDate();
+  const month = MO_NAMES[m] + ' ' + y, mk = y + '-' + (m+1), todayStr = _lsFmt(today);
+  const all = _ntAllTx();
+  const sum = list => list.reduce((a,t) => a + (+t.amount||0), 0);
+  const past = all.filter(t => t.date && _lsParse(t.date) <= today);
+  const monthTx = past.filter(t => t.month === month);
+  const spend = monthTx.filter(_ntIsSpend);
+  const spent = sum(spend);
+  const earned = sum(monthTx.filter(t => t.type === '💰 Income' && _ntNoFriend(t)));
+  let salary = (DB.incomeSources || []).filter(x => x.status === 'Active' && x.cat === '💼 Base Salary' && (x.freq || 'Monthly').trim() === 'Monthly')
+    .reduce((a,x) => a + (+x.monthly||0), 0);
+  if (!salary) salary = sum(monthTx.filter(t => t.type === '💰 Income' && t.category === '💼 Base Salary'));
+
+  // 1 + 2. Budget almost used (80%) / exceeded — every category with a budget
+  const budgets = (typeof getBudgetsForMonth === 'function' && getBudgetsForMonth(month)) || {};
+  Object.keys(budgets).forEach(cat => {
+    const b = +budgets[cat];
+    if (!(b > 0) || cat === '💰 Savings') return;
+    const s = sum(spend.filter(t => t.category === cat));
+    if (s > b) items.push({ id: cat === NT_DINING ? `dine-budget|${mk}` : `over|${mk}|${cat}`, ico:'🚫', level:'danger', dismissible:true, page:'budget',
+      title:`${cat.replace(/^\S+\s/, '')} budget exceeded`, sub:`${_ntMoney(s)} spent, budget is ${_ntMoney(b)} (${_ntMoney(s-b)} over).` });
+    else if (s >= b * A.budgetWarnPct) items.push({ id:`near|${mk}|${cat}`, ico:'📊', level:'warn', dismissible:true, page:'budget',
+      title:`${cat.replace(/^\S+\s/, '')} budget almost used`, sub:`${Math.round(s/b*100)}% used: ${_ntMoney(s)} of ${_ntMoney(b)}.` });
+  });
+
+  // 3. Spending above income (pinned)
+  if (earned > 0 && spent > earned) items.push({ id:`overinc|${mk}`, ico:'📉', level:'danger', dismissible:false, page:'monthly',
+    title:'Spending is above income', sub:`${_ntMoney(spent)} spent vs ${_ntMoney(earned)} earned in ${MO_NAMES[m]}.` });
+
+  // 4. Spending too fast — projected month-end spend beats the salary
+  if (salary > 0 && dom >= A.paceMinDay && spent > 0 && spent < salary) {
+    const proj = spent / dom * lastDay;
+    if (proj > salary) items.push({ id:`pace|${mk}|${Math.floor((dom-1)/7)}`, ico:'⏩', level:'warn', dismissible:true, page:'budget',
+      title:'Spending too fast', sub:`At this pace you'll spend about ${_ntMoney(proj)} by month end, ${_ntMoney(proj - salary)} more than your salary.` });
+  }
+
+  // 5. Recurring payment tomorrow (pinned)
+  const tm = new Date(y, m, dom + 1, 12), tmLabel = MO_NAMES[tm.getMonth()] + ' ' + tm.getFullYear();
+  const toD = s => { const p = (s||'').split(' '); return p[0] ? new Date(+p[1], MO_NAMES.indexOf(p[0])) : new Date(0); };
+  const tmStart = new Date(tm.getFullYear(), tm.getMonth());
+  const tmDim = new Date(tm.getFullYear(), tm.getMonth()+1, 0).getDate();
+  (DB.recurringTemplates || []).forEach(tpl => {
+    if (tpl.status !== 'active' || !tpl.fromMonth || (tpl.type || '💸 Expense') !== '💸 Expense' || tpl.cat === '💰 Savings') return;
+    if (toD(tpl.fromMonth) > tmStart || (tpl.toMonth && toD(tpl.toMonth) < tmStart)) return;
+    if (Math.min(+tpl.day || 1, tmDim) !== tm.getDate()) return;
+    let amt = +tpl.amount || 0; try { amt = _recAmountForMonth(tpl, tmLabel) || amt; } catch(e) {}
+    items.push({ id:`rec|${tpl.id}|${_lsFmt(tm)}`, ico:'🏠', level:'warn', dismissible:false, page:'recurring',
+      title:`${tpl.name} is due tomorrow`, sub:`${_ntMoney(amt)} on ${_lsNice(tm)}. Make sure the money is there.` });
+  });
+
+  // 6. Free trial ending (pinned)
+  (DB.subscriptions || []).forEach(s => {
+    if (s.tier !== 'trial' || s.status !== '🟢 Active' || !/^\d{4}-\d{2}-\d{2}/.test(s.trialEnds || '')) return;
+    const d = _lsParse(s.trialEnds), n = _ntDiff(d, today);
+    if (n >= 0 && n <= A.trialDays) items.push({ id:`trial|${s.id}|${s.trialEnds}`, ico:'🆓', level:'warn', dismissible:false, page:'subs',
+      title:`${s.name} free trial ends ${_ntIn(n)}`, sub:`It starts charging ${_ntMoney(+s.amount||0)} on ${_lsNice(d)}. Cancel before then if you don't want it.` });
+  });
+
+  // 7. Loan instalment due (pinned) — only loans you owe, not money you lent
+  (DB.loans || []).forEach(l => {
+    if (!l.name || l.friendLink || !(+l.pmt > 0) || !/^\d{4}-\d{2}-\d{2}/.test(l.start || '')) return;
+    if (+l.months > 0 && (+l.paid || 0) >= +l.months) return;
+    const s0 = _lsParse(l.start);
+    for (let k = 0; k <= 1; k++) {
+      const dim = new Date(y, m+k+1, 0).getDate();
+      const d = new Date(y, m+k, Math.min(s0.getDate(), dim), 12), n = _ntDiff(d, today);
+      if (d >= s0 && n >= 0 && n <= A.loanDays) {
+        items.push({ id:`loan|${l.id}|${_lsFmt(d)}`, ico:'💳', level:'warn', dismissible:false, page:'credits',
+          title:`${l.name} instalment due ${_ntIn(n)}`, sub:`${_ntMoney(+l.pmt)} on ${_lsNice(d)}${l.bank ? ' · ' + l.bank : ''}.` });
+        break;
+      }
+    }
+  });
+
+  // 8. Friend debt older than 30 days (oldest unpaid amount, first-in first-out)
+  (DB.friends || []).forEach(f => {
+    const txs = past.filter(t => t.friendTag === f.name);
+    const lent = txs.filter(t => t.type === '💸 Expense').map(t => ({ d:_lsParse(t.date), a:+t.amount||0 })).sort((a,b) => a.d - b.d);
+    let paid = sum(txs.filter(t => t.type === '💰 Income'));
+    const prior = +f.priorBalance || 0;
+    if (prior > 0) { const d0 = /^\d{4}/.test(f.dateAdded || '') ? _lsParse(f.dateAdded) : today; lent.unshift({ d:d0, a:prior }); }
+    else if (prior < 0) paid += -prior;
+    let oldest = null, owed = 0;
+    lent.forEach(x => {
+      const used = Math.min(paid, x.a); paid -= used;
+      const left = x.a - used;
+      if (left > 0.005) { owed += left; if (!oldest) oldest = x.d; }
+    });
+    if (oldest && owed > 0.005) {
+      const n = _ntDiff(today, oldest);
+      if (n > A.friendDays) items.push({ id:`friend|${f.name}|${mk}`, ico:'👥', level:'warn', dismissible:true, page:'friends',
+        title:`${f.name} still owes you ${_ntMoney(owed)}`, sub:`The oldest unpaid amount is from ${_lsNice(oldest)}, ${n} days ago.` });
+    }
+  });
+
+  // 9. Goal behind schedule
+  (DB.goals || []).forEach(g => {
+    if (!g.name || g.status !== '🔄 In Progress' || !(+g.target > 0) || !/^\d{4}-\d{2}-\d{2}/.test(g.due || '')) return;
+    const due = _lsParse(g.due), frac = Math.min(1, (+g.saved||0) / +g.target), pct = Math.round(frac*100);
+    let why = null;
+    if (due < today) why = `Target date ${_lsNice(due, true)} has passed with ${pct}% saved.`;
+    else if (/^\d{4}-\d{2}-\d{2}/.test(g.start || '')) {
+      const st = _lsParse(g.start);
+      if (due > st && today > st) {
+        const exp = (today - st) / (due - st);
+        if (exp >= 0.1 && frac < exp - A.goalTolerance) why = `${pct}% saved, about ${Math.round(exp*100)}% expected by now (target ${_lsNice(due, true)}).`;
+      }
+    }
+    if (why) items.push({ id:`goal|${g.id}|${mk}`, ico:'🎯', level:'warn', dismissible:true, page:'goals', title:`${g.name} is behind schedule`, sub:why });
+  });
+
+  // 10. Salary received today
+  const pay = monthTx.filter(t => t.type === '💰 Income' && t.category === '💼 Base Salary' && t.date === todayStr);
+  if (pay.length) items.push({ id:`salary|${todayStr}`, ico:'💰', level:'info', dismissible:true, page:'income',
+    title:'Salary received', sub:`${_ntMoney(sum(pay))} was added today.` });
+
+  // 11. Unusually large expense (vs the usual for that category)
+  const autoTag = t => NT_AUTO_TAGS.indexOf(t.tags) >= 0 || t.recurring === 'Yes';
+  const spendAll = past.filter(t => _ntIsSpend(t) && !autoTag(t));
+  const bySample = {};
+  spendAll.forEach(t => (bySample[t.category] = bySample[t.category] || []).push(t));
+  const big = [];
+  spendAll.filter(t => _ntDiff(today, _lsParse(t.date)) < A.bigWindow).forEach(t => {
+    const others = bySample[t.category].filter(x => x !== t).map(x => +x.amount||0);
+    if (others.length < A.bigSamples) return;
+    const med = _ntMedian(others), amt = +t.amount||0;
+    if (amt >= A.bigMin && med > 0 && amt >= med * A.bigTimes) big.push({ t, amt, med });
+  });
+  big.sort((a,b) => b.amt - a.amt).slice(0, 2).forEach(x => items.push({ id:`big|${x.t.id}`, ico:'🔎', level:'warn', dismissible:true, page:'budget',
+    title:`Unusually large ${String(x.t.category).replace(/^\S+\s/, '')} expense`, sub:`${_ntMoney(x.amt)} on ${_lsNice(_lsParse(x.t.date))}${x.t.desc ? ' (' + x.t.desc + ')' : ''}, usually around ${_ntMoney(x.med)}.` }));
+
+  // 12. Long weekend chance (one leave day → several days off)
+  try {
+    const W = getPolicyWeights(getActiveCareerPos()) || [0,1,1,1,1,1,0];
+    const memo = {};
+    const hols = yr => memo[yr] || (memo[yr] = getHolidaysForYear(yr) || {});
+    const holAt = d => { const h = hols(d.getFullYear())[_lsFmt(d)]; return h && (h.type === 'fixed' || h.type === 'islamic') ? h : null; };
+    const off = d => (W[d.getDay()] || 0) === 0 || !!holAt(d);
+    const shift = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
+    const span = (d, extra) => {
+      const is = x => _lsFmt(x) === extra || off(x);
+      let s = d, e = d;
+      for (let i = 0; i < 12 && is(shift(s, -1)); i++) s = shift(s, -1);
+      for (let i = 0; i < 12 && is(shift(e, 1)); i++) e = shift(e, 1);
+      return { s, e, len: _ntDiff(e, s) + 1 };
+    };
+    const booked = x => (getAllLeaveEntries() || []).some(e => e.startDate && _lsParse(e.startDate) <= x && x <= _lsParse(e.endDate || e.startDate));
+    const found = [];
+    for (let i = 1; i <= A.longAhead; i++) {
+      const H = shift(today, i), hol = holAt(H);
+      if (!hol || (W[H.getDay()] || 0) === 0) continue;
+      const base = span(H, null).len;
+      let best = null;
+      for (let k = -3; k <= 3; k++) {
+        const X = shift(H, k);
+        if (!k || X <= today || off(X) || booked(X)) continue;
+        const sp = span(H, _lsFmt(X));
+        if (sp.s <= X && X <= sp.e && sp.len >= 4 && sp.len > base && (!best || sp.len > best.sp.len)) best = { X, sp };
+      }
+      if (best) found.push({ H, hol, best });
+    }
+    found.slice(0, 2).forEach(f => items.push({ id:`long|${_lsFmt(f.H)}`, ico:'🌉', level:'info', dismissible:true, page:'leave',
+      title:`Long weekend chance: ${f.hol.name}`, sub:`Take ${_lsNice(f.best.X)} off for ${f.best.sp.len} days in a row (${_lsNice(f.best.sp.s)} → ${_lsNice(f.best.sp.e)}).` }));
+  } catch(e) { console.warn('long weekend alert', e); }
+
+  // 13. Backup overdue
+  if (all.length) {
+    let last = 0; try { last = +localStorage.getItem('eddos_lastBackup') || 0; } catch(e) {}
+    if (Date.now() - last >= A.backupDays * 864e5) {
+      const days = last ? Math.floor((Date.now() - last) / 864e5) : null;
+      items.push({ id:`backup|${Math.floor(Date.now() / (A.backupDays * 864e5))}`, ico:'💾', level:'warn', dismissible:true, page:'__backup',
+        title: days === null ? 'No backup yet' : `No backup for ${days} days`, sub:'Tap to download a backup (JSON) and keep it somewhere safe.' });
+    }
+  }
+
+  // 14. Good news — last month under budget, or a savings streak (first days of the month)
+  if (dom <= A.goodDays && all.length) {
+    const label = k => { const d = new Date(y, m - k, 1); return MO_NAMES[d.getMonth()] + ' ' + d.getFullYear(); };
+    const prev = label(1), prevTx = all.filter(t => t.month === prev);
+    const prevSpend = prevTx.filter(_ntIsSpend);
+    const pb = (typeof getBudgetsForMonth === 'function' && getBudgetsForMonth(prev)) || {};
+    const cats = Object.keys(pb).filter(c => +pb[c] > 0 && c !== '💰 Savings');
+    if (prevSpend.length >= 5 && cats.length && cats.every(c => sum(prevSpend.filter(t => t.category === c)) <= +pb[c]))
+      items.push({ id:`good-budget|${prev}`, ico:'🏆', level:'good', dismissible:true, page:'budget',
+        title:`${prev.split(' ')[0]} finished under budget`, sub:`Every category stayed within its budget. Well done!` });
+    let streak = 0;
+    for (let k = 1; k <= 12; k++) {
+      const lb = label(k);
+      if (sum(all.filter(t => t.month === lb && t.type === '💸 Expense' && t.category === '💰 Savings')) > 0) streak++; else break;
+    }
+    if (streak >= A.streakMonths) items.push({ id:`good-streak|${prev}|${streak}`, ico:'🏆', level:'good', dismissible:true, page:'savings',
+      title:`${streak}-month savings streak`, sub:`You've put money aside every month since ${label(streak)}. Keep it going!` });
+  }
+  return items;
+}
+function _ntLeaveItems(){
+  return _lsNotifItems().map(it => ({ id:`leave|${it.title.indexOf('on leave') >= 0 ? 'now' : it.sub.split(' · ')[0]}`,
+    ico:it.ico, level: it.warn ? 'danger' : it.urgent ? 'warn' : 'info', title:it.title, sub:it.sub, page:'leave',
+    dismissible: !(it.warn || it.days === 0) }));
+}
+function _ntItems(){
+  let items = [];
+  try { items = items.concat(_ntMoneyItems(_lsToday())); } catch(e) { console.warn('money notifications', e); }
+  try { items = items.concat(_ntAlertItems(_lsToday())); } catch(e) { console.warn('alert set', e); }
+  try { items = items.concat(_ntLeaveItems()); } catch(e) { console.warn('leave notifications', e); }
+  const gone = (DB.settings && DB.settings.dismissedNotifs) || {};
+  const rank = { danger:0, warn:1, info:2, good:3 };
+  return items.filter(i => !(i.dismissible && gone[i.id])).sort((a,b) => rank[a.level] - rank[b.level]);
+}
+function dismissNotifs(ids){
+  if (!DB.settings) DB.settings = {};
+  const gone = DB.settings.dismissedNotifs || (DB.settings.dismissedNotifs = {});
+  const now = Date.now();
+  Object.keys(gone).forEach(k => { if (now - gone[k] > 400*864e5) delete gone[k]; });
+  ids.forEach(id => { gone[id] = now; });
+  saveDB();
+  const t = document.getElementById('leaveToast'); if (t) t.remove();
+  updateLeaveNotifications();
+}
 function _lsCloseLeavePanel(){ const p = document.getElementById('leaveNotifPanel'); if (p) p.style.display = 'none'; }
 function toggleLeavePanel(ev){
   if (ev) ev.stopPropagation();
   const p = document.getElementById('leaveNotifPanel'); if (!p) return;
+  if (p.style.display !== 'block') updateLeaveNotifications();
   p.style.display = p.style.display === 'block' ? 'none' : 'block';
   const t = document.getElementById('leaveToast'); if (t) t.remove();
 }
-function leaveToastOpen(){ const t = document.getElementById('leaveToast'); if (t) t.remove(); _lsCloseLeavePanel(); if (typeof showPage === 'function') showPage('leave'); }
+function ntOpen(page){ const t = document.getElementById('leaveToast'); if (t) t.remove(); _lsCloseLeavePanel(); if (page === '__backup') { try { exportBackupJSON(); } catch(e) {} return; } if (typeof showPage === 'function') showPage(page); }
+function _ntColor(l){ return l === 'danger' ? 'var(--deficit)' : l === 'warn' ? 'var(--accent3)' : l === 'good' ? 'var(--accent)' : 'var(--accent2)'; }
+// (name kept: existing screens already call it)
 function updateLeaveNotifications(showToast){
-  const old = document.getElementById('leaveNoticeDash'); if (old) old.remove();   // old long bar
-  const items = _lsNotifItems();
-  // sidebar badge
+  const old = document.getElementById('leaveNoticeDash'); if (old) old.remove();
+  // Leave Tracker sidebar badge (leave only)
+  let leave = []; try { leave = _lsNotifItems(); } catch(e) {}
   const nav = document.querySelector('.nav-item[onclick*="\'leave\'"]');
   let badge = document.getElementById('leaveNavBadge');
   if (!badge && nav) { badge = document.createElement('span'); badge.className = 'badge'; badge.id = 'leaveNavBadge'; badge.style.display = 'none'; nav.appendChild(badge); }
   if (badge) {
-    const first = items[0];
+    const first = leave[0];
     if (first && first.days <= 14) { badge.textContent = first.days === 0 ? 'ON' : first.days + 'd'; badge.style.display = ''; } else badge.style.display = 'none';
   }
-  // bell in the top bar
+  const items = _ntItems();
   let bell = document.getElementById('leaveBell');
   if (!bell) {
     const tr = document.querySelector('.topbar-right');
     if (tr) {
-      bell = document.createElement('button'); bell.id = 'leaveBell'; bell.type = 'button'; bell.title = 'Leave notifications';
-      bell.style.cssText = 'position:relative;width:34px;height:34px;min-width:34px;border-radius:50%;border:1px solid var(--border2);background:var(--surface2);cursor:pointer;font-size:15px;display:none;align-items:center;justify-content:center;padding:0';
+      bell = document.createElement('button'); bell.id = 'leaveBell'; bell.type = 'button'; bell.title = 'Notifications';
+      bell.style.cssText = 'position:relative;width:34px;height:34px;min-width:34px;border-radius:50%;border:1px solid var(--border2);background:var(--surface2);cursor:pointer;font-size:15px;display:inline-flex;align-items:center;justify-content:center;padding:0';
       bell.innerHTML = '🔔<span id="leaveBellDot" style="position:absolute;top:-3px;right:-3px;min-width:15px;height:15px;border-radius:8px;background:var(--danger);color:#fff;font-size:9px;font-weight:700;line-height:15px;text-align:center;padding:0 3px"></span>';
       bell.addEventListener('click', toggleLeavePanel);
       tr.insertBefore(bell, tr.firstChild);
@@ -6028,38 +6375,46 @@ function updateLeaveNotifications(showToast){
   let panel = document.getElementById('leaveNotifPanel');
   if (!panel) {
     panel = document.createElement('div'); panel.id = 'leaveNotifPanel';
-    panel.style.cssText = 'display:none;position:fixed;top:60px;right:16px;z-index:9001;width:min(320px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--border2);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.2);padding:10px';
-    panel.addEventListener('click', e => e.stopPropagation());
+    panel.style.cssText = 'display:none;position:fixed;top:60px;right:16px;z-index:9001;width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 80px);overflow-y:auto;background:var(--surface);border:1px solid var(--border2);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.2);padding:10px';
+    panel.addEventListener('click', e => {
+      e.stopPropagation();
+      const x = e.target.closest('[data-dismiss]');
+      if (x) { dismissNotifs([x.getAttribute('data-dismiss')]); return; }
+      if (e.target.closest('[data-clear]')) { dismissNotifs(_ntItems().filter(i => i.dismissible).map(i => i.id)); return; }
+      const row = e.target.closest('[data-page]');
+      if (row) ntOpen(row.getAttribute('data-page'));
+    });
     document.body.appendChild(panel);
     document.addEventListener('click', _lsCloseLeavePanel);
   }
-  if (!items.length) {
-    if (bell) bell.style.display = 'none';
-    panel.style.display = 'none';
-    const t = document.getElementById('leaveToast'); if (t) t.remove();
-    return;
-  }
-  if (bell) { bell.style.display = 'inline-flex'; const dot = document.getElementById('leaveBellDot'); if (dot) dot.textContent = items.length; }
-  panel.innerHTML = `<div style="font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text3);font-family:'DM Mono',monospace;margin:2px 4px 8px">🔔 Leave notifications</div>` +
-    items.map(it => `<div onclick="leaveToastOpen()" style="display:flex;gap:10px;padding:8px;border-radius:8px;cursor:pointer;margin-bottom:4px;background:var(--surface2);border-left:3px solid ${it.warn?'var(--deficit)':it.urgent?'var(--accent3)':'var(--accent2)'}"><div style="font-size:16px">${it.ico}</div><div style="min-width:0"><div style="font-size:12px;font-weight:700;color:var(--text)">${_lsEsc(it.title)}</div><div style="font-size:11px;color:${it.warn?'var(--deficit)':'var(--text2)'}">${_lsEsc(it.sub)}</div></div></div>`).join('') +
-    `<div onclick="leaveToastOpen()" style="text-align:center;font-size:11px;color:var(--accent);cursor:pointer;padding:6px 0 2px">Open Leave Tracker →</div>`;
-  // one small pop-up per session (per change), only when the dashboard was just rendered
+  const dot = document.getElementById('leaveBellDot');
+  if (dot) { dot.textContent = items.length; dot.style.display = items.length ? '' : 'none'; }
+  const clearable = items.some(i => i.dismissible);
+  panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin:2px 4px 8px;font-family:'DM Mono',monospace;font-size:10px"><span style="font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text3)">🔔 Notifications</span>${clearable?'<span data-clear style="cursor:pointer;color:var(--accent)">Clear all</span>':''}</div>` +
+    (items.length ? items.map(it => `<div data-page="${it.page}" style="display:flex;gap:10px;padding:8px;border-radius:8px;cursor:pointer;margin-bottom:4px;background:var(--surface2);border-left:3px solid ${_ntColor(it.level)}"><div style="font-size:16px">${it.ico}</div><div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:700;color:var(--text)">${_lsEsc(it.title)}</div><div style="font-size:11px;color:var(--text2)">${_lsEsc(it.sub)}</div></div>${it.dismissible
+        ? `<button type="button" data-dismiss="${_lsEsc(it.id)}" title="Dismiss" aria-label="Dismiss" style="align-self:flex-start;background:none;border:none;cursor:pointer;color:var(--text3);font-size:14px;padding:0 4px">✕</button>`
+        : '<span title="Stays while the condition applies" style="align-self:flex-start;font-size:11px">📌</span>'}</div>`).join('')
+      : '<div style="font-size:12px;color:var(--text3);text-align:center;padding:14px">You\'re all caught up ✓</div>');
+  if (!items.length) { const t = document.getElementById('leaveToast'); if (t) t.remove(); return; }
+  // one small pop-up per session (per change)
   if (showToast === true) {
-    const sig = _lsFmt(_lsToday()) + '|' + items.map(i => i.title + i.sub).join('|');
+    const sig = _lsFmt(_lsToday()) + '|' + items.map(i => i.id).join('|');
     let seen = null; try { seen = sessionStorage.getItem('lv_toast_sig'); } catch(e){}
     if (seen !== sig) {
       try { sessionStorage.setItem('lv_toast_sig', sig); } catch(e){}
       const old2 = document.getElementById('leaveToast'); if (old2) old2.remove();
       const it = items[0], more = items.length - 1;
       const t = document.createElement('div'); t.id = 'leaveToast';
-      t.style.cssText = `position:fixed;top:64px;right:16px;z-index:9000;width:min(300px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--border2);border-left:3px solid ${it.warn?'var(--deficit)':it.urgent?'var(--accent3)':'var(--accent2)'};border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:10px 12px;display:flex;gap:10px;align-items:flex-start;cursor:pointer;transition:opacity .4s`;
+      t.style.cssText = `position:fixed;top:64px;right:16px;z-index:9000;width:min(300px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--border2);border-left:3px solid ${_ntColor(it.level)};border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:10px 12px;display:flex;gap:10px;align-items:flex-start;cursor:pointer;transition:opacity .4s`;
       t.innerHTML = `<div style="font-size:18px">${it.ico}</div><div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:700;color:var(--text)">${_lsEsc(it.title)}</div><div style="font-size:11px;color:var(--text2)">${_lsEsc(it.sub)}</div>${more>0?`<div style="font-size:10px;color:var(--text3);margin-top:2px">+${more} more · tap the 🔔</div>`:''}</div><span data-x style="font-size:13px;color:var(--text3);padding:0 2px">✕</span>`;
-      t.addEventListener('click', ev => { if (ev.target && ev.target.hasAttribute && ev.target.hasAttribute('data-x')) { t.remove(); } else leaveToastOpen(); });
+      // closing the pop-up only hides it; the alert stays in the bell
+      t.addEventListener('click', ev => { ev.stopPropagation(); if (ev.target.hasAttribute('data-x')) t.remove(); else ntOpen(it.page); });
       document.body.appendChild(t);
       setTimeout(() => { if (t.parentNode) { t.style.opacity = '0'; setTimeout(() => t.remove(), 450); } }, 9000);
     }
   }
 }
+// (NOTIF-END)
 
 // ── Smart Leave Planner ─────────────────────────────────────────────────────
 // Free days = weekends (per your policy) + national holidays + Islamic holidays
