@@ -3205,34 +3205,7 @@ window._fbHandleEmailSubmit = function() {
 </div>
 <table id="incomeMonthTable"></table>
 </div>
-<!-- ── OTHER INCOME ENTRIES TRACKER ───────────────────────────────────── -->
-<div class="table-card" id="incomeEntriesSection" style="margin-top:24px">
-<div class="section-header" style="margin-bottom:16px">
-<div class="card-title" style="margin:0"><span class="dot" style="background:var(--accent4)"></span> Other Income Tracker
-          <span style="font-size:9px;background:rgba(192,132,252,0.15);color:var(--accent4);padding:1px 7px;border-radius:4px;font-family:'DM Mono',monospace;margin-left:8px">FREELANCE · COMMISSION · RENTAL · OTHER</span>
-</div>
-<div class="sep"></div>
-<button class="btn-primary" onclick="openIncomeEntryModal()" style="background:var(--accent4);font-size:12px">+ Log Expected Income</button>
-</div>
-<div style="margin-bottom:14px;padding:10px 14px;background:rgba(192,132,252,0.07);border:1px solid rgba(192,132,252,0.2);border-radius:8px;font-size:11px;color:var(--text3);font-family:'DM Mono',monospace;line-height:1.6">
-        💡 <b style="color:var(--accent4)">How it works:</b> Log an expected income (freelance project, commission, rental payment, etc.). Then when you add a ledger transaction of the matching category, link it here to mark it as received — same flow as the Bonus Tracker.
-      </div>
-<!-- Other Income category filter -->
-<div id="incomeEntriesFilterBar" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px">
-<button id="iefBtn_all" onclick="setIncomeEntryFilter('all')" style="padding:4px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:'DM Mono',monospace;border:1.5px solid var(--accent4);background:var(--accent4);color:#fff;transition:all .15s">ALL</button>
-<button id="iefBtn_freelance" onclick="setIncomeEntryFilter('freelance')" style="padding:4px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:'DM Mono',monospace;border:1.5px solid rgba(192,132,252,0.4);background:transparent;color:var(--accent4);transition:all .15s">🧑‍💻 FREELANCE</button>
-<button id="iefBtn_commission" onclick="setIncomeEntryFilter('commission')" style="padding:4px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:'DM Mono',monospace;border:1.5px solid rgba(192,132,252,0.4);background:transparent;color:var(--accent4);transition:all .15s">💰 COMMISSION</button>
-<button id="iefBtn_rental" onclick="setIncomeEntryFilter('rental')" style="padding:4px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:'DM Mono',monospace;border:1.5px solid rgba(192,132,252,0.4);background:transparent;color:var(--accent4);transition:all .15s">🏠 RENTAL</button>
-<button id="iefBtn_other" onclick="setIncomeEntryFilter('other')" style="padding:4px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:'DM Mono',monospace;border:1.5px solid rgba(192,132,252,0.4);background:transparent;color:var(--accent4);transition:all .15s">💵 OTHER</button>
-</div>
-<div class="bonus-kpi" id="incomeEntriesKpis" style="margin-bottom:20px"></div>
-<div id="incomeEntriesTableWrap" style="overflow-x:auto">
-<table id="incomeEntriesTable" style="width:100%">
-<thead><tr><th>ID</th><th>Source</th><th>Category</th><th>Expected Month</th><th>Paid Month</th><th>Declared Amount</th><th>Status</th><th>Balance Due</th><th>Ledger</th><th>Notes</th><th></th></tr></thead>
-<tbody id="incomeEntriesTbody"></tbody>
-</table>
-</div>
-</div>
+
 </div>
 <!-- SAVINGS -->
 <div class="content" id="page-savings">
@@ -20673,7 +20646,7 @@ window.toggleFriendTag = function() {
 
   const cat = document.getElementById('tx_category')?.value || '';
   const type = document.getElementById('tx_type')?.value || '';
-  const isOtherIncome = type === '💰 Income' && cat !== '💼 Base Salary' && cat !== '🎯 Bonus';
+  const isOtherIncome = false; // Other Income Tracker removed
 
   const ieGrp = document.getElementById('tx_income_entry_link_group');
   if (ieGrp) {
@@ -20778,7 +20751,7 @@ window.saveTransaction = function() {
   // Run the original save
   if (_origSaveTransaction) _origSaveTransaction.apply(this, arguments);
 
-  if (!isNonSalary) return; // Only sync for non-salary income
+  return; // Other Income Tracker removed: never create or link tracker entries
 
   if (!DB.incomeEntries) DB.incomeEntries = [];
 
@@ -21627,7 +21600,7 @@ if (_origStartEditTx) {
   window.startEditTx = function(id) {
     _origStartEditTx.apply(this, arguments);
     const t = _findTransaction(id);
-    if (t && t.incomeEntryId) {
+    if (false) { // Other Income Tracker removed
       const ieGrp = document.getElementById('tx_income_entry_link_group');
       const sel   = document.getElementById('tx_income_entry_id');
       if (ieGrp && sel) {
