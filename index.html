@@ -4129,6 +4129,7 @@ window._fbHandleEmailSubmit = function() {
 <div class="modal-body">
 <input id="sub_id" type="hidden" value=""/>
 <div class="form-grid">
+<div class="form-group full"><label class="form-label">Quick Pick</label><select class="form-input" id="sub_preset" onchange="pickSubPreset(this)"></select></div>
 <div class="form-group full"><label class="form-label">Service Name</label><input class="form-input" id="sub_name" placeholder="e.g. Netflix, Spotify…"/></div>
 <div class="form-group"><label class="form-label">Category</label>
 <select class="form-input" id="sub_cat">
@@ -11359,6 +11360,7 @@ function editSubInline(id) {
   // Populate modal fields
   document.getElementById('subModalTitle').textContent = 'Edit Subscription';
   document.getElementById('sub_id').value = id;
+  fillSubPresets(s.name);
   document.getElementById('sub_name').value = s.name||'';
   document.getElementById('sub_cat').value = s.cat||'📱 Phone/Internet';
   document.getElementById('sub_tier').value = s.tier||'paid';
@@ -12229,7 +12231,30 @@ function saveFriend(){
   saveDB(); closeModal('friendModal'); renderFriends(); toast('Friend added ✓');
 }
 
+const SUB_PRESETS = [
+  ['🎵 Music', '🎬 Entertainment', ['Spotify','Anghami','Apple Music','YouTube Music','Deezer','Tidal','SoundCloud Go']],
+  ['🎬 Movies & TV', '🎬 Entertainment', ['Netflix','Shahid','YouTube Premium','Amazon Prime Video','Disney+','Apple TV+','OSN+','StarzPlay','TOD','beIN Connect','Crunchyroll']],
+  ['🎮 Gaming', '🎮 Gaming', ['PlayStation Plus','Xbox Game Pass','Nintendo Switch Online','EA Play','GeForce NOW']],
+  ['💻 Apps, Cloud & AI', '💻 Technology', ['iCloud+','Google One','Microsoft 365','Dropbox','ChatGPT Plus','Claude Pro','Canva Pro','Adobe Creative Cloud','NordVPN']],
+  ['📚 Learning & Reading', '📚 Education', ['Duolingo','Coursera Plus','Udemy','LinkedIn Premium','Audible','Kindle Unlimited']],
+  ['📱 Phone & Internet', '📱 Phone/Internet', ['Maroc Telecom','Orange','inwi']],
+  ['🏋️ Fitness', '🏋️ Fitness', ['Gym Membership','Strava']]
+];
+function fillSubPresets(name){
+  const el = document.getElementById('sub_preset');
+  if (!el) return;
+  el.innerHTML = '<option value="">✍️ Other / type your own</option>' + SUB_PRESETS.map(([group, cat, names]) =>
+    `<optgroup label="${group.replace(/&/g,'&amp;')}">` + names.map(n => `<option value="${n}" data-cat="${cat}">${n}</option>`).join('') + '</optgroup>').join('');
+  el.value = SUB_PRESETS.some(g => g[2].includes(name)) ? name : '';
+}
+function pickSubPreset(el){
+  const name = document.getElementById('sub_name');
+  if (!el.value) { name.value = ''; name.focus(); return; }
+  name.value = el.value;
+  document.getElementById('sub_cat').value = el.selectedOptions[0].dataset.cat;
+}
 function openSubModal(){
+  fillSubPresets('');
   document.getElementById('subModalTitle').textContent = 'Add Subscription';
   document.getElementById('sub_id').value='';
   ['sub_name','sub_amount','sub_start','sub_due','sub_cancelled','sub_account','sub_notes','sub_trial_ends','sub_cancel_by'].forEach(id=>{
