@@ -5651,7 +5651,7 @@ function _envelopeEntries(spentMap, budgets){
 let _envPick = null;   // {month, gridId} the picker was opened from
 function openEnvelopePicker(month, gridId){
   _envPick={month:month||'', gridId:gridId||''};
-  const spent=getCategoryTotals(_envPick.month), budgets=getBudgetsForMonth(_envPick.month);
+  const spent=_envelopeSpent(_envPick.month), budgets=getBudgetsForMonth(_envPick.month);
   const shown=new Set(_envelopeEntries(spent,budgets).map(e=>e[0]));
   const cats=[...new Set([...Object.keys(DEFAULT_BUDGETS), ...Object.keys(spent)])];
   document.getElementById('envPicker')?.remove();
@@ -7036,6 +7036,7 @@ function trueActiveSubs(){
 
 // ─── DASHBOARD ──────────────────────────────────────────────────────────────
 let cashChart, catChart;
+let _dashBudgetMonth = '';
 function renderDashboard(){
   try{ updateLeaveNotifications(true); }catch(e){ console.warn('leave notice', e); }
   updatePerfIndicator();
@@ -7183,10 +7184,14 @@ function renderDashboard(){
           </div>`;
         }).join('');
     } else {
-      const _cats = getCategoryTotals(viewMonthKey);
-      const _budgets = getBudgetsForMonth(viewMonthKey);
+      const dashMonth = MONTHS.includes(_dashBudgetMonth) ? _dashBudgetMonth : viewMonthKey;
+      const _cats = _envelopeSpent(dashMonth);
+      const _budgets = getBudgetsForMonth(dashMonth);
+      const _head = `<div style="grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:11px;font-family:'DM Mono',monospace;color:var(--text3)">
+        <select class="form-input" style="width:auto" onchange="_dashBudgetMonth=this.value;renderDashboard()">${MONTHS.map(m=>`<option value="${m}"${m===dashMonth?' selected':''}>${m}</option>`).join('')}</select>
+        <span>Budget <b>${fmtC(_budgetTotal(_budgets))}</b> · Spent <b>${fmtC(_budgetTotal(_cats))}</b> · Year ${activeYear} budget <b>${fmtC(_budgetTotal(sumBudgets(MONTHS)))}</b></span></div>`;
       const _colors = ['var(--accent)','var(--accent2)','var(--accent3)','var(--accent4)','var(--surplus)','var(--warn)'];
-      _dashEnvEl.innerHTML = _envelopeEntries(_cats, _budgets).map(([cat, defVal], i) => {
+      _dashEnvEl.innerHTML = _head + _envelopeEntries(_cats, _budgets).map(([cat, defVal], i) => {
         const budget = _budgets[cat] !== undefined ? _budgets[cat] : defVal;
         const spent = _cats[cat] || 0;
         const pctV = budget > 0 ? Math.min(1, spent/budget) : 0;
@@ -7199,10 +7204,10 @@ function renderDashboard(){
           <div class="envelope-sub"><span>${fmtC(budget)}</span><span>${budget<=0?'No budget':over?'⚠️ Over':'✓ '+((1-pctV)*100).toFixed(0)+'%'}</span></div>
         </div>`;
       }).join('')
-      + _subsEnvelopeNote(viewMonthKey)
+      + _subsEnvelopeNote(dashMonth)
       + `<div style="grid-column:1/-1;display:flex;justify-content:flex-end;margin-top:4px">
-          <button onclick="openEnvelopePicker('${viewMonthKey}')" style="padding:5px 14px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace;margin-right:8px">👁 Show / Hide</button>
-          <button onclick="openBudgetEditor('${viewMonthKey}')" style="padding:5px 14px;background:rgba(var(--accent-rgb),0.1);border:1px solid rgba(var(--accent-rgb),0.25);color:var(--accent);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace">✏️ Edit ${monthLabel} Budget</button>
+          <button onclick="openEnvelopePicker('${dashMonth}')" style="padding:5px 14px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace;margin-right:8px">👁 Show / Hide</button>
+          <button onclick="openBudgetEditor('${dashMonth}')" style="padding:5px 14px;background:rgba(var(--accent-rgb),0.1);border:1px solid rgba(var(--accent-rgb),0.25);color:var(--accent);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace">✏️ Edit ${dashMonth} Budget</button>
          </div>`;
     }
   }
@@ -19365,17 +19370,43 @@ function _regenRaisedTransactions(pos, src, salary, fromDate, toDate) {
 
 // ─── BUDGET ENVELOPE RENDERER ────────────────────────────────────────────────
 
-// Get budgets for a specific month — falls back to year default, then global default
-function getBudgetsForMonth(month) {
-  // When viewing a specific year, read from that year's stored monthBudgets in _mirror
-  // so budgets are truly per-year. Fall back to DB.monthBudgets for the current session.
-  let yb = DB.monthBudgets;
-  if (activeYear !== 'all' && _mirror && _mirror.years && _mirror.years[activeYear]) {
-    yb = _mirror.years[activeYear].monthBudgets || {};
+// ── Budgets are stored per year. The year comes from the month name ("March 2026"). ──
+function _budgetYear(month) {
+  const m = /(\d{4})$/.exec(month || '');
+  if (m) return +m[1];
+  return activeYear === 'all' ? new Date().getFullYear() : +activeYear;
+}
+function _budgetStore(yr, create) {
+  if (activeYear !== 'all' && +activeYear === yr) {
+    if (!DB.monthBudgets) DB.monthBudgets = {};
+    return DB.monthBudgets;
   }
-  if (!yb) yb = {};
-  // Per-month override → year default → hardcoded defaults
-  return yb[month] || yb['default'] || JSON.parse(JSON.stringify(DEFAULT_BUDGETS));
+  if (!create) return (_mirror.years && _mirror.years[yr] && _mirror.years[yr].monthBudgets) || {};
+  if (!_mirror.years) _mirror.years = {};
+  if (!_mirror.years[yr]) _mirror.years[yr] = {};
+  if (!_mirror.years[yr].monthBudgets) _mirror.years[yr].monthBudgets = {};
+  return _mirror.years[yr].monthBudgets;
+}
+// Month override → year default → built-in defaults. month '' = the year default.
+// (The '' key is where older versions saved edits made from "Full Year".)
+function getBudgetsForMonth(month) {
+  const yb = _budgetStore(_budgetYear(month), false);
+  return Object.assign({}, DEFAULT_BUDGETS, (month && yb[month]) || yb[''] || yb['default'] || {});
+}
+// Total budget of several months = each month's own budget added together
+function sumBudgets(months) {
+  const sum = {};
+  months.forEach(m => Object.entries(getBudgetsForMonth(m)).forEach(([c, v]) => { sum[c] = (sum[c] || 0) + (+v || 0); }));
+  return sum;
+}
+function _budgetTotal(b) { return Object.values(b).reduce((a, v) => a + (+v || 0), 0); }
+// Spending per category, including Savings so its envelope can fill up
+function _envelopeSpent(month) {
+  const cats = getCategoryTotals(month);
+  DB.transactions.filter(t => t.type === '💸 Expense' && t.category === '💰 Savings'
+    && (month ? t.month === month : (activeYear === 'all' || MONTHS.includes(t.month))))
+    .forEach(t => { cats[t.category] = (cats[t.category] || 0) + (+t.amount || 0); });
+  return cats;
 }
 
 function getAverageBudgetsAllYears() {
@@ -19404,39 +19435,36 @@ function getAverageBudgetsAllYears() {
   return avg;
 }
 
-function setBudgetForMonth(month, cat, value) {
-  if (!DB.monthBudgets) DB.monthBudgets = {};
-  if (!DB.monthBudgets[month]) DB.monthBudgets[month] = JSON.parse(JSON.stringify(getBudgetsForMonth(month)));
-  DB.monthBudgets[month][cat] = +value || 0;
-  // Also write back into _mirror for the active year so it persists per-year
-  if (activeYear !== 'all' && _mirror && _mirror.years && _mirror.years[activeYear]) {
-    if (!_mirror.years[activeYear].monthBudgets) _mirror.years[activeYear].monthBudgets = {};
-    if (!_mirror.years[activeYear].monthBudgets[month]) _mirror.years[activeYear].monthBudgets[month] = JSON.parse(JSON.stringify(getBudgetsForMonth(month)));
-    _mirror.years[activeYear].monthBudgets[month][cat] = +value || 0;
+function _writeBudget(month, budgets) {
+  const yr = _budgetYear(month), store = _budgetStore(yr, true), key = month || 'default';
+  if (budgets) store[key] = budgets; else delete store[key];
+  if (!month) delete store[''];
+  // keep the "All Years" working copy in step
+  if (activeYear === 'all' && month) {
+    if (budgets) DB.monthBudgets[month] = budgets; else delete DB.monthBudgets[month];
   }
   saveDB();
 }
 
+function setBudgetForMonth(month, cat, value) {
+  const b = getBudgetsForMonth(month);
+  b[cat] = Math.max(0, +value || 0);
+  _writeBudget(month, b);
+}
+
 function copyBudgetToAllMonths(month) {
-  const src = getBudgetsForMonth(month);
-  if (!DB.monthBudgets) DB.monthBudgets = {};
-  MONTHS.forEach(m => { DB.monthBudgets[m] = JSON.parse(JSON.stringify(src)); });
-  DB.monthBudgets['default'] = JSON.parse(JSON.stringify(src));
-  if (activeYear !== 'all' && _mirror && _mirror.years && _mirror.years[activeYear]) {
-    if (!_mirror.years[activeYear].monthBudgets) _mirror.years[activeYear].monthBudgets = {};
-    MONTHS.forEach(m => { _mirror.years[activeYear].monthBudgets[m] = JSON.parse(JSON.stringify(src)); });
-    _mirror.years[activeYear].monthBudgets['default'] = JSON.parse(JSON.stringify(src));
-  }
+  const src = getBudgetsForMonth(month), yr = _budgetYear(month);
+  if (!confirm('Replace the budget of all 12 months of ' + yr + ' with this one?')) return;
+  MO_NAMES.forEach(m => _writeBudget(m + ' ' + yr, Object.assign({}, src)));
+  const store = _budgetStore(yr, true);
+  store['default'] = Object.assign({}, src);
+  delete store[''];
   saveDB();
   toast('Budget copied to all months ✓');
 }
 
 function resetBudgetMonth(month) {
-  if (DB.monthBudgets) delete DB.monthBudgets[month];
-  if (activeYear !== 'all' && _mirror && _mirror.years && _mirror.years[activeYear] && _mirror.years[activeYear].monthBudgets) {
-    delete _mirror.years[activeYear].monthBudgets[month];
-  }
-  saveDB();
+  _writeBudget(month, null);
   toast('Budget reset to default ✓');
 }
 
@@ -19448,33 +19476,40 @@ function openBudgetEditor(month, gridId) {
       <div style="flex:1;font-size:12px;color:var(--text2)">${cat}</div>
       <input type="number" class="form-input" style="width:130px;text-align:right"
         value="${val}" min="0" step="100"
-        onchange="setBudgetForMonth('${month}','${cat}',this.value);renderEnvelopes('${month}');if('${gridId}')renderEnvelopes('${month}','${gridId}')">
+        onchange="setBudgetForMonth('${month}','${cat}',this.value);document.getElementById('budgetEditorYear').textContent=fmt(_budgetTotal(sumBudgets(MO_NAMES.map(m=>m+' ${_budgetYear(month)}'))))+' MAD'">
       <span style="font-size:11px;color:var(--text3);width:36px">MAD</span>
     </div>`;
   }).join('');
-  const total = Object.entries(DEFAULT_BUDGETS).reduce((a,[cat])=>a+(budgets[cat]!==undefined?budgets[cat]:DEFAULT_BUDGETS[cat]),0);
+  const total = Object.entries(DEFAULT_BUDGETS).reduce((a,[cat])=>a+(+budgets[cat]||0),0);
+  const yr = _budgetYear(month);
+  const yearMonths = MO_NAMES.map(m => m + ' ' + yr);
+  const store = _budgetStore(yr, false);
+  const monthChoices = `<option value="">Default (months without a custom budget)</option>` + yearMonths.map(m =>
+    `<option value="${m}"${m===month?' selected':''}>${m}${store[m]?' • custom':''}</option>`).join('');
+  document.getElementById('budgetEditorOverlay')?.remove();
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay open';
   overlay.id = 'budgetEditorOverlay';
   overlay.innerHTML = `
     <div class="modal" style="width:min(520px,94vw);max-height:90vh">
       <div class="modal-header">
-        <span>✏️ Budget for <span style="color:var(--accent)">${month||'All Months'}</span></span>
+        <span>✏️ Budget for <span style="color:var(--accent)">${month||'Default month '+yr}</span></span>
         <button class="modal-close" onclick="closeBudgetEditor()">✕</button>
       </div>
-      <div class="modal-body" style="padding:16px 20px">
+      <div class="modal-body" style="padding:16px 20px;overflow-y:auto">
+        <select class="form-input" style="width:100%;margin-bottom:12px" onchange="openBudgetEditor(this.value || '','${gridId||''}')">${monthChoices}</select>
         <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
-          <button onclick="copyBudgetToAllMonths('${month}');closeBudgetEditor();renderMonthly();if('${gridId}')renderEnvelopes('${month}','${gridId}')" 
+          <button onclick="copyBudgetToAllMonths('${month}');closeBudgetEditor()" 
             style="flex:1;padding:7px 12px;background:rgba(var(--accent-rgb),0.1);border:1px solid rgba(var(--accent-rgb),0.3);color:var(--accent);border-radius:6px;cursor:pointer;font-size:11px;font-family:'DM Mono',monospace">
             📋 Apply to All Months
           </button>
-          <button onclick="resetBudgetMonth('${month}');closeBudgetEditor();renderMonthly()"
+          <button onclick="resetBudgetMonth('${month}');closeBudgetEditor()"
             style="flex:1;padding:7px 12px;background:var(--surface2);border:1px solid var(--border2);color:var(--text3);border-radius:6px;cursor:pointer;font-size:11px;font-family:'DM Mono',monospace">
             ↺ Reset to Default
           </button>
         </div>
         <div style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace;margin-bottom:14px;padding:8px 12px;background:var(--surface3);border-radius:6px">
-          💡 Changes auto-save as you type. Total budget: <b style="color:var(--accent3)" id="budgetEditorTotal">${fmt(total)} MAD</b>
+          💡 Changes save automatically. This budget: <b style="color:var(--accent3)" id="budgetEditorTotal">${fmt(total)} MAD</b><br>Total ${yr} (sum of 12 months): <b id="budgetEditorYear">${fmt(_budgetTotal(sumBudgets(yearMonths)))} MAD</b>
         </div>
         ${rows}
       </div>
@@ -19497,7 +19532,16 @@ function openBudgetEditor(month, gridId) {
 function closeBudgetEditor() {
   const el = document.getElementById('budgetEditorOverlay');
   if (el) el.remove();
-  renderMonthly();
+  renderPage(currentPage);   // refresh whichever page the editor was opened from
+}
+
+// On Monthly Plan both month dropdowns stay in step
+function pickEnvelopeMonth(month, elId) {
+  const mf = document.getElementById('monthlyPlanFilter');
+  const picker = document.querySelector('#' + elId + ' .envelope-month-picker');
+  if (picker) picker.value = month;
+  if (elId === 'envelopeGrid' && mf) { mf.value = month; renderMonthly(); }
+  else renderEnvelopes(month, elId);
 }
 
 function renderEnvelopes(filterMonth, gridId) {
@@ -19507,44 +19551,40 @@ function renderEnvelopes(filterMonth, gridId) {
 
   // If the grid already has an inline month picker, use its value unless a filterMonth was explicitly passed
   const existingPicker = el.querySelector('.envelope-month-picker');
-  if (!filterMonth && existingPicker) filterMonth = existingPicker.value;
+  if (!filterMonth && existingPicker && elId !== 'envelopeGrid') filterMonth = existingPicker.value;
 
-  const cats = getCategoryTotals(filterMonth);
+  const cats = _envelopeSpent(filterMonth);
   const colors = ['var(--accent)','var(--accent2)','var(--accent3)','var(--accent4)','var(--surplus)','var(--warn)'];
 
-  // Determine budget source and scale:
-  // • Specific month selected → monthly budget from that year, compare vs that month's spending
-  // • No month, specific year → monthly budget × 12, compare vs full-year spending
-  // • No month, all years → average monthly budget across years × total months with data, compare vs all-time spending
+  // • Month selected → that month's budget
+  // • Full year → the 12 monthly budgets added together
+  // • All years → budgets of every month that has spending, added together
+  // • Ledger grid without a month → the default monthly budget
   const isAllYears = activeYear === 'all';
   const isLedgerGrid = elId === 'budgetEnvelopeGrid';
-  let budgets, budgetScale, budgetSuffix, budgetLabel;
+  let budgets, budgetSuffix, budgetLabel;
   if (filterMonth) {
     budgets = getBudgetsForMonth(filterMonth);
-    budgetScale = 1;
     budgetSuffix = '/mo';
     budgetLabel = filterMonth;
-  } else if (!isAllYears && !isLedgerGrid) {
+  } else if (isAllYears) {
+    const txMonths = [...new Set(DB.transactions.filter(t=>t.type==='💸 Expense').map(t=>t.month).filter(Boolean))];
+    budgets = sumBudgets(txMonths);
+    budgetSuffix = ' total';
+    budgetLabel = 'All Years (sum of ' + txMonths.length + ' months)';
+  } else if (isLedgerGrid) {
     budgets = getBudgetsForMonth('');
-    budgetScale = 12;
-    budgetSuffix = '/yr';
-    budgetLabel = String(activeYear) + ' (annual)';
-  } else if (!isAllYears && isLedgerGrid) {
-    // Ledger: always show monthly budget, never yearly
-    budgets = getBudgetsForMonth('');
-    budgetScale = 1;
     budgetSuffix = '/mo';
-    budgetLabel = String(activeYear) + ' (monthly avg)';
+    budgetLabel = String(activeYear) + ' (default month)';
   } else {
-    // All years: use average monthly budget, scale by total number of months that have any transactions
-    budgets = getAverageBudgetsAllYears();
-    const txMonths = new Set(DB.transactions.filter(t=>t.type==='💸 Expense'&&t.category!=='💰 Savings').map(t=>t.month).filter(Boolean));
-    budgetScale = Math.max(txMonths.size, 1);
-    budgetSuffix = ' avg×' + budgetScale + 'mo';
-    budgetLabel = 'All Years (avg monthly × ' + budgetScale + ' months)';
+    budgets = sumBudgets(MONTHS);
+    budgetSuffix = '/yr';
+    budgetLabel = String(activeYear) + ' (sum of 12 months)';
   }
+  const totalBudget = _budgetTotal(budgets);
+  const totalSpent = _budgetTotal(cats);
 
-  const hasCustom = filterMonth && !isAllYears && DB.monthBudgets && DB.monthBudgets[filterMonth];
+  const hasCustom = filterMonth && !!_budgetStore(_budgetYear(filterMonth), false)[filterMonth];
 
   // Build month options for the inline picker
   const monthOpts = MONTHS.map(m =>
@@ -19554,13 +19594,13 @@ function renderEnvelopes(filterMonth, gridId) {
   el.innerHTML = `
     <div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px;padding:8px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <select class="envelope-month-picker" onchange="renderEnvelopes(this.value,'${elId}')"
+        <select class="envelope-month-picker" onchange="pickEnvelopeMonth(this.value,'${elId}')"
           style="background:var(--surface3);border:1px solid var(--border2);color:var(--text);padding:4px 10px;border-radius:6px;font-size:11px;font-family:'DM Mono',monospace;outline:none;cursor:pointer">
-          <option value="">${isAllYears ? 'All Years (avg budget)' : isLedgerGrid ? 'Monthly Budget' : 'Full Year'}</option>
+          <option value="">${isAllYears ? 'All Years' : isLedgerGrid ? 'Monthly Budget' : 'Full Year'}</option>
           ${monthOpts}
         </select>
         ${hasCustom ? `<span style="font-size:9px;background:rgba(var(--accent-rgb),0.15);color:var(--accent);padding:1px 6px;border-radius:4px;font-family:'DM Mono',monospace">CUSTOM</span>` : ''}
-        <span style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace">${budgetLabel}</span>
+        <span style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace">${budgetLabel} · Budget <b>${fmtC(totalBudget)}</b> · Spent <b>${fmtC(totalSpent)}</b></span>
       </div>
       <button onclick="openEnvelopePicker('${filterMonth||''}','${elId}')" style="padding:5px 14px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace;margin-right:8px;margin-left:auto">👁 Show / Hide</button>
       <button onclick="openBudgetEditor('${filterMonth||''}','${elId}')" style="padding:5px 14px;background:var(--accent);border:none;color:#000;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:'DM Mono',monospace">
@@ -19568,8 +19608,7 @@ function renderEnvelopes(filterMonth, gridId) {
       </button>
     </div>
     ` + _envelopeEntries(cats, budgets).map(([cat, defVal], i) => {
-    const monthlyBudget = budgets[cat] !== undefined ? budgets[cat] : defVal;
-    const budget = monthlyBudget * budgetScale;
+    const budget = budgets[cat] !== undefined ? budgets[cat] : defVal;
     const spent = cats[cat]||0;
     const pctV = budget>0?Math.min(1,spent/budget):0;
     const color = colors[i%colors.length];
